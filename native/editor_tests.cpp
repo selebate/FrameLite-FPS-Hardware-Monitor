@@ -243,10 +243,43 @@ static SensorPrefs allHardware(const SensorPrefs& p) {
     return e.draft;
 }
 
+static void stripEditor(){
+    using C=HudControls;
+    SensorPrefs p;
+    p.enabled=true;p.columns=4;p.spacing=0;
+    p.frames={FpsNow,Fps1,Fps01,FrameMs};
+    p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,CpuVolts};
+    E e;e.begin(p);
+    check(e.hit(570,557)==E::SingleRow,"strip control separate from column presets");
+    e.change(E::SingleRow);
+    auto& strip=e.draft;
+    check(e.changed(p)&&strip.singleRow&&strip.columns==4&&strip.order==p.order&&strip.frames==p.frames,
+          "single row retains the editing grid and selected metrics");
+    checkSlots(e);
+    C& c=e.appearance;
+    check(c.hit(strip,84,137)==C::Grouped&&c.hit(strip,196,137)==C::SingleRow,"appearance layout hit targets");
+    for(int size:{10,13,14,24})for(int spacing=0;spacing<3;++spacing){
+        strip.style.size=size;strip.spacing=spacing;
+        auto bar=C::sample(strip);
+        check(C::magnifiable(strip)&&bar.h>=12&&c.hit(strip,bar.x,bar.y)==C::Drag,"wide strip stays draggable");
+        int width=MulDiv(strip.hudWidth(),strip.fitDpi(144,8192,8192),96);
+        for(int x=0;x<=width;x+=7){
+            auto detail=C::detail(strip,width,711,x);
+            check(detail.start>=0&&detail.width>0&&detail.width<=711&&detail.start+detail.width<=width&&
+                  detail.start<=x&&detail.start+detail.width>=x,"magnified range contains hovered position");
+        }
+    }
+    e.change(E::Three);
+    check(!strip.singleRow&&strip.columns==3,"column selection returns to grouped");
+    e.change(E::SingleRow);e.change(E::Defaults);
+    check(!strip.singleRow&&strip.columns==3,"layout reset returns to grouped");
+}
+
 int main(int argc,char** argv) {
     SensorPrefs p;
     check(!p.enabled && p.order.size()==6,"legacy defaults");
     chartScale();
+    stripEditor();
     bilingualMetrics(p);
     scrollBar(p);
     frameChoices(p);

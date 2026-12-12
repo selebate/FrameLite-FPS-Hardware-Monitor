@@ -8,7 +8,7 @@ On first launch, FrameLite checks the Windows display language. Chinese systems 
 
 Select **English** or **简体中文** at the top of the window to switch the app and in-game overlay immediately. Changing languages keeps the current recording, selected metrics and display order. FrameLite saves your choice in `FrameLite.ini` beside the executable.
 
-You can search in either language. For instance, enter `VRAM` or `显存温度` to find GPU memory temperature. If the language button is missing, export your recordings and exit the old version before opening the [bilingual release](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2).
+Search in either language. For instance, enter `VRAM` or `显存温度` to find GPU memory temperature. If **Auto CSV** or **Single row** is missing, check that you have [v0.1.0-preview.3](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) or later.
 
 ## Startup and permissions
 
@@ -46,18 +46,22 @@ Leave **Auto** enabled and bring the game to the foreground. FrameLite checks th
 | Disable **Hardware** | Regular sensor polling pauses. Your chosen metrics and order are preserved. Opening the editor can still sample readings for the preview. |
 | Select **Reset** | After confirmation, the current recording is cleared and a new measurement begins. |
 | Select **Stop** | The current results stay available. Automatic detection avoids immediately picking the same process again. |
-| Switch games | A new measurement begins. The last recording with frame data stays available under **Export CSV**. |
-| Close the main window | If capture is active or frame data is unsaved, FrameLite asks how to proceed. You can cancel, save recordings or discard them. |
+| Switch games | FrameLite ends the current capture and starts a separate one. The previous recording remains available under **Capture → Export now**. |
+| Close the main window | FrameLite follows the **Auto CSV** setting without a routine export prompt. It still prompts you about unapplied settings or failed exports. |
 
 ## Saving recordings
 
-Select **Export CSV** to write a snapshot in the background. Frames received after that snapshot remain unsaved. To include the last frames of a run, select **Stop** before exporting or choose **Export and exit** when closing.
+**Auto CSV is off by default.** Turn it on in **Overview** before the capture ends. FrameLite remembers your choice. Switching it on does not export an earlier run. If you have already stopped, use **Capture → Export now**.
 
-The app retains the current and previous recordings in memory, each limited to its recording window. Export between runs to avoid losing older results. A crash, forced termination or power loss can discard data held in memory.
+![Auto CSV turned on in the upper right of Overview, with sample readings](images/en/overview.png)
 
-- **Export and exit** saves each unsaved recording separately. If writing fails, the app stays open so you can retry. Hardware-only monitoring produces no frame recording.
-- **Exit without saving** discards unsaved frame data.
-- **Cancel** returns to FrameLite.
+- **On.** FrameLite saves the capture when you stop monitoring, the game process exits, you switch games or you close FrameLite during capture. Only valid frame intervals within the recording window are included. If there are no frames or no new frames since the last export, FrameLite skips the automatic export.
+- **Off.** The capture ends without writing a file. Use **Capture → Export now** before closing FrameLite to keep your data. Unsaved frames are lost on exit.
+- **Manual export** works with either setting. If both the current and previous recordings have data, you can choose one. A single recording exports directly. **Export now** is disabled while writing or when no frame intervals are available. Hardware-only monitoring produces no frame CSV.
+
+During capture, a manual export saves a snapshot in the background while recording continues. To include the final frames, stop monitoring first.
+
+FrameLite keeps the current and previous recordings in memory, each limited to its recording window. A failed export leaves the data available for retry. Retry before subsequent runs replace the recording. A crash, forced termination or power loss can discard data held in memory.
 
 Look in `reports/` beside the executable. Each CSV filename includes the process name, export time and process ID. The matching JSON contains the process name and ID, actual capture source, recording window in seconds and number of frame intervals. Check these details before sharing either file.
 
@@ -73,16 +77,26 @@ Look in `reports/` beside the executable. Each CSV filename includes the process
 
 1. Open **Overlay → Metrics** or click a reading in **Overview** to jump directly to its category. **Edit metrics** opens your selection.
 2. Search in English or Chinese, choose a category, or scroll the list using the wheel or scrollbar. Select a row to toggle it. Hover over an item to highlight its place in the preview.
-3. Drag within a device group to reorder its metrics. Drag a CPU metric onto a GPU metric to move the entire CPU group. Frame metrics always appear above the hardware rows.
+3. Drag within a device group to reorder its metrics. Drag a CPU metric onto a GPU metric to move the entire CPU group. Frame metrics come first.
 4. Check that **Hardware** is enabled if you want sensor readings. Select **Apply** to save the layout or **Cancel** to discard the edits.
 
-Each device starts on its own row. VRAM use, clock and temperature belong to GPU. Memory module temperatures belong to RAM. Empty groups take no space. The HUD hides if there are no visible metrics.
+VRAM use, clock and temperature belong to GPU. Memory module temperatures belong to RAM. Empty groups take no space. The HUD hides if there are no visible metrics.
 
 ## Appearance and placement
 
 ![Appearance settings with sample data](images/en/appearance.png)
 
 The in-game overlay passes mouse clicks through to the game. To move it, open **Overlay → Appearance** and drag the overlay inside the preview. You can also choose a position on the nine-point grid and fine-tune the horizontal position, vertical position and edge margin.
+
+Select **Single row → Apply** to show all readings from left to right. Wide rows scale down to fit your screen. For larger text, choose Compact spacing or select fewer metrics.
+
+![Single row with sample FPS and hardware readings](images/en/single-row.png)
+
+Hover over the scaled preview to magnify the readings under the pointer. Drag the row to reposition it.
+
+![Single row preview with the highlighted section enlarged below](images/en/single-detail.png)
+
+You can also choose **Single row** under **Metrics → HUD layout**. The grid above it is for reordering. Choosing two, three or four columns switches to grouped mode with that column count. To restore the previous count, choose **Appearance → Grouped**.
 
 | Setting | Options |
 |---|---|
@@ -91,7 +105,7 @@ The in-game overlay passes mouse clicks through to the game. To move it, open **
 | Colors | Silver, Mint, Amber or Ice. You can set separate colors for values, labels and units, and the background. |
 | Background transparency | 0% is opaque. 100% hides the background and keeps the text visible. Default 26%. |
 | Spacing | [Compact](images/en/compact.png), [Standard](images/en/overlay.png) or [Roomy](images/en/spacious.png). Standard is the default. |
-| Hardware columns | Up to 2, 3 or 4 metrics per row in each device group. Default 3. |
+| HUD layout | Grouped by default, with up to 2, 3 or 4 metrics per row per device. Default 3. Single row ignores the column count. |
 
 The appearance preview uses sample values and may scale the overlay to fit. The in-game overlay also scales down if needed to stay on screen.
 
@@ -142,6 +156,6 @@ If you already use Afterburner or HWiNFO, you can enable shared memory to supply
 
 **A metric shows a dash or disappears.** Allow two polling cycles, then check the source or availability hint in **Overlay → Metrics**. Standard access hides unavailable readings. Administrator access still depends on compatible hardware, drivers and data sources.
 
-**Settings or exports cannot be saved.** Extract the entire package to a writable local folder. To restore defaults, close FrameLite and rename `FrameLite.ini` as a backup before restarting.
+**Settings or exports cannot be saved.** Extract the entire package to a writable local folder. If an export fails, check write access to `reports/` and free disk space, then choose **Capture → Retry export**. If any failed exports remain, FrameLite asks whether to retry or discard them before exiting. To restore defaults, close FrameLite and rename `FrameLite.ini` as a backup before restarting.
 
 **Reporting an issue.** Include your Windows version, CPU, GPU, driver, game, display mode, frame generation setting, capture source and steps to reproduce. Describe the expected and actual results. Hide account details, private paths and unrelated windows in screenshots.

@@ -2,6 +2,7 @@
 #include "stats.h"
 #include <windows.h>
 #include <cstdio>
+#include <deque>
 #include <future>
 #include <string>
 #include <utility>
@@ -122,17 +123,53 @@ struct Report {
         return ERROR_FILE_EXISTS;
     }
 };
-using Reports=std::vector<Report>;
-inline Reports saveReports(Reports jobs){
+inline DWORD saveReport(Report& job){
     wchar_t path[32768]{};
     DWORD len=GetModuleFileNameW(nullptr,path,_countof(path));
-    std::wstring dir(path);
+    if(!len||len>=_countof(path))return ERROR_BAD_PATHNAME;
+    std::wstring dir(path,len);
     dir.resize(dir.find_last_of(L'\\')+1);
     dir+=L"reports";
-    for(auto& job:jobs){
-        SYSTEMTIME t{};GetLocalTime(&t);
-        job.error=(!len||len>=_countof(path))?ERROR_BAD_PATHNAME:job.write(dir,t);
-    }
-    return jobs;
+    SYSTEMTIME t{};GetLocalTime(&t);
+    return job.write(dir,t);
 }
+
+// The current game can stop while a manual snapshot or another game's
+// export is still writing. Keep the snapshots in order and never overwrite
+// a live future. A deque keeps references stable while appending.
+class ReportQueue {
+    std::deque<Report> jobs_;
+    std::future<DWORD> writer_; // destroyed before the referenced job
+    using Write=DWORD (*)(Report&);
+    Write write_;
+public:
+    explicit ReportQueue(Write write=saveReport):write_(write){}
+    bool busy()const{return writer_.valid();}
+    bool pending()const{return !jobs_.empty();}
+    bool ready()const{
+        return busy()&&writer_.wait_for(std::chrono::milliseconds(0))==std::future_status::ready;
+    }
+    void resume(){
+        if(pending()&&!busy())writer_=std::async(std::launch::async,write_,std::ref(jobs_.front()));
+    }
+    void enqueue(const Capture& c,bool automatic){
+        if(!c.hasFrames()||(automatic&&!c.dirty()))return;
+        for(const auto& job:jobs_)if(job.id==c.id&&job.revision==c.revision())return;
+        jobs_.emplace_back(c);
+        // A new end event is also a chance to recover from a transient disk
+        // failure. Never retry on an idle tick.
+        resume();
+    }
+    // Failed jobs remain at the front, available for explicit retry.
+    DWORD complete(Capture* current,Capture* previous){
+        auto& job=jobs_.front();
+        try{job.error=writer_.get();}
+        catch(...){job.error=ERROR_WRITE_FAULT;}
+        if(job.error)return job.error;
+        job.acknowledge(current);job.acknowledge(previous);
+        jobs_.pop_front();
+        resume();
+        return ERROR_SUCCESS;
+    }
+};
 } // namespace fl

@@ -24,14 +24,25 @@ void drawStyle(const Model& m){
         roundBox(knob-7,y-7,14,14,7,accent);
         roundBox(knob-5,y-5,10,10,5,bg);
     };
-    rect(0,60,W,H-60,bg);
+    rect(0,60,W,H-60,canvas);
     editorTitle(e);
     control(C::box(C::DefaultStyle),tr(L"恢复默认外观",L"Reset style"),hot(C::DefaultStyle));
     text(tr(L"硬件监控",L"Hardware"),752,78,80,34,13,hot(C::Hardware)?accent:ink);
     toggle(832,86,p.enabled);
-    text(tr(L"拖动定位",L"Drag to position"),25,124,126,28,15,ink,1);
-    bool scaled=C::previewDpi(p)<style.fontDpi(96);
-    text(scaled?tr(L"示例 · 已缩放",L"Scaled sample"):tr(L"示例数据",L"Sample data"),english()?156:106,124,116,28,12,muted);
+    roundBox(24,120,232,37,8,panel);
+    for(int id:{C::Grouped,C::SingleRow}){
+        auto b=C::box(id);
+        bool strip=id==C::SingleRow,selected=strip==p.singleRow;
+        if(hot(id)||selected)roundBox(b.x,b.y,b.w,b.h,6,selected?bg:pale,selected?line:CLR_INVALID);
+        auto color=selected||hot(id)?accent:muted;
+        if(strip){
+            for(int j=0;j<3;++j)roundBox(b.x+12+j*6,b.y+11,5,9,2,color);
+        }else{
+            for(int j=0;j<3;++j)roundBox(b.x+12,b.y+9+j*5,17-j*3,3,1,color);
+        }
+        text(strip?tr(L"横向单行",L"Single row"):tr(L"分组多行",L"Grouped"),
+             b.x+32,b.y,b.w-40,b.h,13,color,selected?1:0,DT_CENTER);
+    }
     text(tr(L"间距",L"Spacing"),272,124,66,28,13,muted,0,DT_RIGHT);
     roundBox(345,120,193,37,8,panel);
     for(int i=C::Compact;i<=C::Relaxed;++i){
@@ -40,14 +51,35 @@ void drawStyle(const Model& m){
         if(hot(i)||selected)roundBox(b.x,b.y,b.w,b.h,6,selected?bg:pale,selected?line:CLR_INVALID);
         text(C::spacingLabel(i-C::Compact),b.x,b.y,b.w,b.h,12,selected||hot(i)?accent:muted,selected?1:0,DT_CENTER);
     }
+    const bool inspect=C::magnifiable(p);
     if(visible(C::scene)){
         scenery(true);
         if(p.hasOverlay()){
-            int dpi=C::previewDpi(p,dpi_);
+            int dpi=inspect?p.fitDpi(dpi_,8192,8192):C::previewDpi(p,dpi_);
             if(hud_.render(m,p,dpi,true)){
                 auto& layer=hud_.layer();
-                auto position=style.place(bounds(C::scene),layer.width(),layer.height(),dpi_);
-                layer.blit(dc_,position.x,position.y);
+                if(inspect){
+                    // Keep a complete, draggable outline at the saved position.
+                    // Hovering samples the original pixels at the opposite edge.
+                    auto bar=C::sample(p);
+                    layer.preview(dc_,bounds(bar));
+                    if(ui.inspectX>=0&&ui.pressed<0){
+                        const int x=std::clamp(ui.inspectX-bar.x,0,bar.w);
+                        auto [start,span]=C::detail(p,layer.width(),s(474),MulDiv(layer.width(),x,bar.w));
+                        const int a=bar.x+MulDiv(start,bar.w,layer.width());
+                        const int b=bar.x+MulDiv(start+span,bar.w,layer.width());
+                        rect(a,bar.y+bar.h+2,b-a,2,mint);
+                        int left=s(279)-span/2;
+                        int top=bar.y+bar.h/2<300?s(418)-layer.height():s(205);
+                        int labelY=logical(top)-29;
+                        roundBox(logical(left),labelY,english()?157:121,22,5,dark);
+                        text(tr(L"局部放大 · 示例数据",L"Detail · Sample data"),logical(left)+6,labelY,english()?145:109,22,11,bg,0,DT_CENTER);
+                        layer.preview(dc_,{left,top,left+span,top+layer.height()},start,span);
+                    }
+                }else{
+                    auto position=style.place(bounds(C::scene),layer.width(),layer.height(),dpi_);
+                    layer.blit(dc_,position.x,position.y);
+                }
             }
         }else{
             roundBox(86,258,386,73,9,dark);
@@ -55,7 +87,7 @@ void drawStyle(const Model& m){
             text(tr(L"请先在「显示项目」里选择要看的读数。",L"Select what to show on the Metrics tab."),86,296,386,24,12,soft,0,DT_CENTER);
         }
     }
-    roundBox(24,452,510,168,10,bg,line);
+    sheet({24,452,510,168});
     text(tr(L"快速定位",L"Position"),40,458,118,23,12,muted,1,DT_CENTER);
     for(int j=0;j<9;++j){
         int i=C::Anchor+j;
@@ -72,7 +104,7 @@ void drawStyle(const Model& m){
         text(i==C::Inset?fmt(L"%d px",style.inset):fmt(L"%.1f%%",(i==C::Horizontal?style.x:style.y)/10.),
             459,b.y,58,30,13,muted,0,DT_RIGHT);
     }
-    roundBox(552,124,324,496,10,bg,line);
+    sheet({552,124,324,496});
     text(tr(L"配色",L"Colors"),570,133,120,34,15,ink,1);
     bool custom=true;
     for(int j=0;j<4;++j){
@@ -119,8 +151,10 @@ void drawStyle(const Model& m){
         std::abs(light(style.label)-light(style.background)))<55;
     text(similar?tr(L"文字和底色较接近，在游戏中可能不易看清。",L"Low contrast may make the text hard to read in game."):
         !m.overlay?tr(L"游戏内显示已关闭。保存后可在右上角开启。",L"The overlay is off. Turn it on at the top right after saving."):
+        inspect?tr(L"悬停放大示例，拖动定位。游戏中超出屏宽时会缩小字号，始终保持单行。",
+                   L"Hover to zoom. Drag to position. Wide rows scale down to fit your screen."):
         e.changed(m.prefs)?tr(L"外观与显示项目将一起保存。取消可放弃本次修改。",L"Apply saves appearance and metrics together. Cancel discards both."):
-        tr(L"游戏内浮窗始终可点穿。使用预览区调整位置。",L"Clicks pass through the overlay in game. Drag the preview to position it."),26,643,599,38,13,similar?RGB(157,83,22):muted);
+        tr(L"拖动示例调整位置。游戏内浮窗始终可点穿。",L"Drag the sample to position it. Clicks pass through the in-game overlay."),26,643,599,38,13,similar?RGB(157,83,22):muted);
     control(C::box(C::Cancel),tr(L"取消",L"Cancel"),hot(C::Cancel));
     control(C::box(C::Apply),tr(L"应用更改",L"Apply"),hot(C::Apply),true,true);
     if(ui.focus>=0){auto b=bounds(C::box(ui.focus));DrawFocusRect(dc_,&b);}

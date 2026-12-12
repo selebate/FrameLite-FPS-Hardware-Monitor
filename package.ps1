@@ -55,7 +55,7 @@ try {
         if(Test-Path -LiteralPath $name -PathType Leaf){$shared+=$name}
     }
     $docs=@('README.md','README.en.md','BUILDING.md','docs/USAGE.md','docs/USAGE.en.md','docs/QuickStart.txt')
-    foreach($name in 'overview','metrics','appearance','overlay','fps','capture','compact','spacious','standard-access'){
+    foreach($name in 'overview','metrics','appearance','overlay','fps','capture','compact','spacious','standard-access','single-row','single-detail'){
         $docs+="docs/images/$name.png"
         $docs+="docs/images/en/$name.png"
     }

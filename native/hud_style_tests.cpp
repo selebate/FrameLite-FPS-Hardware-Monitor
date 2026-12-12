@@ -9,10 +9,67 @@ static void check(bool ok,const char* message){
 }
 static bool at(POINT p,int left,int top){return p.x==left&&p.y==top;}
 
+static void singleRowSettings(const std::string& legacy){
+    const auto original=SensorPrefs::decode(legacy);
+    check(!original.singleRow,"legacy HUD stays grouped");
+    for(auto bad:{"-1","2","","01","true","1 ","1.0"})
+        check(!SensorPrefs::decode(legacy+"[HUD]\nHudSingleRow="+bad+"\n").singleRow,
+              "invalid single-row flag cannot opt a user into a new layout");
+    for(int spacing=0;spacing<3;++spacing)for(int columns:{2,3,4}){
+        auto p=original;
+        p.columns=columns;p.spacing=spacing;
+        p.style.x=317;p.style.y=891;p.style.size=20;p.style.inset=27;p.style.transparency=81;
+        auto grouped=p.encode();
+        p.singleRow=true;
+        auto text=p.encode();
+        auto marker=text.find("[HUD]");
+        auto flag=text.find("HudSingleRow=1\r\n",marker);
+        check(flag!=text.npos&&flag<text.find("\r\n[",marker),"single-row style saved under HUD");
+        auto copy=SensorPrefs::decode(text);
+        check(copy.singleRow&&copy.encode()==text,"single-row flag survives restart");
+        copy.singleRow=false;
+        check(copy.encode()==grouped&&!SensorPrefs::decode(copy.encode()).singleRow,
+              "returning to grouped preserves columns, spacing, selection, order and position");
+    }
+}
+
+static void singleRowPlacement(){
+    SensorPrefs p;
+    p.enabled=p.singleRow=true;
+    p.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
+    p.order.clear();
+    for(int i=0;i<SensorCount;++i)p.order.push_back(SensorId(i));
+    p.style.size=24;p.style.inset=48;
+    for(int spacing=0;spacing<3;++spacing)for(int dpi:{96,144,192,240}){
+        p.spacing=spacing;
+        for(int screenWidth:{1280,1920,2560,3840,7680,15360}){
+            RECT bounds{-screenWidth,-640,0,440};
+            int pad=MulDiv(p.style.inset,dpi,96);
+            int available=screenWidth-2*pad;
+            for(int pos:{0,500,1000}){
+                p.style.x=pos;p.style.y=1000-pos;
+                const auto saved=p.style;
+                int scale=p.fitDpi(dpi,available,1080-2*pad);
+                int w=MulDiv(p.hudWidth(),scale,96),h=MulDiv(p.hudHeight(),scale,96);
+                check(scale>0&&scale<=saved.fontDpi(dpi)&&w>0&&w<=8192&&h>0&&
+                      w<=available&&h<=1080-2*pad,"66 metrics fit the padded screen and DIB limit");
+                auto pt=p.style.place(bounds,w,h,dpi);
+                check(pt.x>=bounds.left+pad&&pt.x+w<=bounds.right-pad&&
+                      pt.y>=bounds.top+pad&&pt.y+h<=bounds.bottom-pad&&p.style==saved,
+                      "fitting a single row preserves anchors, inset and preferred font size");
+            }
+        }
+    }
+    p.frames={FpsNow};p.enabled=false;
+    check(p.fitDpi(144,1920,1080)==p.style.fontDpi(144),"short strips retain their requested font");
+}
+
 int main(){
     const HudStyle defaults;
     const std::string legacy="[Hardware]\r\nEnabled=1\r\nOrder=gpu.temp,cpu.clock\r\n"
                              "[Frames]\r\nMetrics=low1,fps\r\n";
+    singleRowSettings(legacy);
+    singleRowPlacement();
     auto prefs=SensorPrefs::decode(legacy+"ShowNote=0\r\n");
     auto withNote=SensorPrefs::decode(legacy+"ShowNote=1\r\n[Capture]\r\nMode=3\r\n");
     auto clean=prefs.encode();
@@ -94,5 +151,5 @@ int main(){
             check(at(s.place(r,w,h,dpi),p.x,p.y),"place, inverse map and repaint preserve exact pixel");
         }
     }
-    std::puts("HUD style: legacy cleanup, spacing, ranges, RGB, roundtrip and 75075 DPI/drag cases passed.");
+    std::puts("HUD style: legacy cleanup, single-row persistence and placement, spacing, ranges, RGB, roundtrip and 75075 DPI/drag cases passed.");
 }

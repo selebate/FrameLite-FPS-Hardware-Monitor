@@ -141,9 +141,10 @@ static void checkFrameRendering(){
     }
 }
 
-static void checkStableAnchors(){
+static void checkStableAnchors(bool strip){
     Model m;
     auto& p=m.prefs;
+    p.singleRow=strip;
     p.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
     p.enabled=true;
     p.order={VramFreq,VramTemp,GpuLoad,CpuTemp,CpuFreq,CpuEff,RamHot,Dimm1,RamUsed};
@@ -299,6 +300,151 @@ static void checkGroupedRendering(){
     }
 }
 
+static void checkStripGaps(){
+    Model m;
+    auto& p=m.prefs;
+    p.enabled=p.singleRow=true;p.spacing=0;p.style.size=14;
+    p.frames={FpsNow,Fps1,Fps01,FrameMs};
+    p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,CpuVolts};
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    const int dpi=p.style.fontDpi(144);
+    CompactHud hud;
+    require(hud.render(m,p,dpi,true),"15-metric horizontal preview");
+    const auto& layer=hud.layer();
+    require(layer.width()<2220&&layer.height()==48,"compact strip keeps the same height with less empty space");
+    p.stripLayout([&](int slot,int x,int width,bool){
+        int start=MulDiv(x,dpi,96),end=MulDiv(x+width,dpi,96);
+        int caption=-1,first=end,last=-1,unit=end;
+        for(int j=start;j<end;++j)for(int y=0;y<layer.height();++y){
+            auto pixel=layer.pixels()[y*layer.width()+j];
+            if(pixel&0xff0000u){first=std::min(first,j);last=j;}
+            if(pixel&0xff00u){
+                if(first==end)caption=j;
+                else unit=std::min(unit,j);
+            }
+        }
+        require(caption>=start&&last>=first&&first-caption>=3&&first-caption<=28,
+                "strip captions and numbers stay close without touching");
+        if(slot>=FrameMs)require(unit<end&&unit-last>=3,"compact strip unit gap");
+    });
+}
+
+// Locate values by changing only one metric at a time. This verifies their
+// actual left-to-right order without assuming a specific font or cell width.
+static void singleRowRendering(){
+    Model m;
+    auto& p=m.prefs;
+    p.language=uiLanguage;
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    const std::vector<FrameId> frames={Fps01,FrameMs,FpsAverage,FpsNow,LongestMs,Fps1};
+    p.order={VramFreq,CpuFreq,RamUsed,VramTemp,Dimm4,EffectiveLast};
+    const SensorId grouped[]={VramFreq,VramTemp,CpuFreq,EffectiveLast,RamUsed,Dimm4};
+    m.r.game={248,248,164,132,4.03};m.r.average=239.2;m.r.worstMs=28.42;
+    m.r.count=3010;m.r.stale=false;
+    m.samples.data[VramFreq]={14001,Origin::NVML};
+    m.samples.data[VramTemp]={63.1,Origin::NvApi};
+    m.samples.data[CpuFreq]={5310,Origin::WindowsEstimate};
+    m.samples.data[EffectiveLast]={3540,Origin::Pawn};
+    m.samples.data[RamUsed]={15.3,Origin::Windows};
+    m.samples.data[Dimm4]={38.7,Origin::Pawn};
+    CompactHud hud;
+    const auto& layer=hud.layer();
+    for(int spacing=0;spacing<3;++spacing)for(int dpi:{74,96,120,144,168,192,355}){
+        p.spacing=spacing;
+        auto paint=[&]{
+            require(hud.render(m,p,dpi),"single row and grouped layouts both render");
+            require(layer.width()==MulDiv(p.hudWidth(),dpi,96)&&layer.height()==MulDiv(p.hudHeight(),dpi,96),
+                    "measured dimensions match the rendered strip");
+        };
+        auto pixels=[&]{
+            paint();
+            return std::vector<DWORD>(layer.pixels(),layer.pixels()+layer.width()*layer.height());
+        };
+        p.singleRow=false;p.enabled=true;p.columns=3;p.frames=frames;
+        const auto before=pixels();
+        p.singleRow=true;
+        int widths[4]{};
+        for(int mode=1;mode<=3;++mode){
+            p.frames=frames;
+            if(!(mode&1))p.frames.clear();
+            p.enabled=(mode&2)!=0;
+            p.columns=3;
+            const auto base=pixels();
+            int w=layer.width(),h=layer.height();
+            widths[mode]=w;
+            const auto& g=p.geometry();
+            require(p.hudHeight()==2*g.pad+g.frameStep,"one line even with six FPS metrics and multiple devices");
+            // A fully transparent plate leaves just glyphs, no chip fill or rules.
+            int edge=g.pad,groups=0;
+            p.stripLayout([&](int slot,int x,int width,bool device){
+                if(device){
+                    int left=MulDiv(edge,dpi,96),right=MulDiv(x,dpi,96);
+                    int ink=0;
+                    require(left>=0&&right<=w&&groups<3,"device caption bounds");
+                    for(int y=0;y<h;++y)for(int j=left;j<right;++j)
+                        if(base[y*w+j]&0xff00u)++ink;
+                    require(ink>0&&slot==FrameCount+int(grouped[2*groups]),"one inline caption starts each device");
+                    ++groups;
+                }
+                edge=x+width;
+            });
+            require(groups==(p.enabled?3:0)&&edge+g.pad==p.hudWidth(),"no extra group or trailing empty cell");
+            for(int cols:{2,4}){
+                p.columns=cols;
+                require(pixels()==base,"hardware column setting cannot change a horizontal strip");
+            }
+            p.columns=3;
+            int last=-1;
+            auto nextValue=[&](bool missing){
+                paint();
+                require(w==layer.width()&&h==layer.height(),"missing readings do not shift the configured strip");
+                int left=w,right=-1,top=h,bottom=-1;
+                for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                    int i=y*w+x;
+                    if(!((base[i]^layer.pixels()[i])&0xff0000u))continue;
+                    if(missing)require(!(layer.pixels()[i]&0xff0000u),"an unavailable sensor cannot show a replacement number");
+                    left=std::min(left,x);right=std::max(right,x);
+                    top=std::min(top,y);bottom=std::max(bottom,y);
+                }
+                require(left>last&&right>=left,"each numeric reading appears once in the selected order");
+                require(top<=h/2&&bottom>=h/2,"all readings share the same vertical center line");
+                last=right;
+            };
+            for(auto id:p.frames){
+                const auto saved=m.r;
+                switch(id){
+                    case FpsNow:m.r.game.fps=97;break;
+                    case Fps1:m.r.game.one=78;break;
+                    case Fps01:m.r.game.tenth=42;break;
+                    case FpsAverage:m.r.average=104.8;break;
+                    case FrameMs:m.r.game.meanMs=9.72;break;
+                    case LongestMs:m.r.worstMs=67.95;break;
+                    default:require(false,"unexpected frame id");
+                }
+                nextValue(false);m.r=saved;
+            }
+            if(p.enabled)for(auto id:grouped){
+                auto saved=m.samples.data[id];
+                m.samples.data[id]={};nextValue(true);
+                m.samples.data[id]=saved;
+            }
+            require(pixels()==base,"all restored readings reproduce the original single row");
+        }
+        require(widths[3]>std::max(widths[1],widths[2]),"combined row extends past each independent section");
+        p.singleRow=false;
+        require(pixels()==before,"switching back restores the original grouped HUD pixel for pixel");
+    }
+    p.singleRow=true;p.enabled=false;p.frames.clear();
+    require(!hud.render(m,p,96)&&!p.hudWidth()&&!p.hudHeight(),"empty single-row layout stays hidden");
+    p.enabled=true;p.frames=frames;p.order.clear();p.style.size=24;
+    for(int i=0;i<SensorCount;++i)p.order.push_back(SensorId(i));
+    for(int width:{1280,3840,15360}){
+        auto dpi=p.fitDpi(192,width,1080);
+        require(hud.render(m,p,dpi,true)&&layer.width()<=width&&layer.height()==MulDiv(p.hudHeight(),dpi,96),
+                "full 66-metric sample renders after fitting to the viewport");
+    }
+}
+
 // Off-screen DIB only. No real window, game, driver, config file or elevation.
 int main(){
     checkSpacing();
@@ -344,8 +490,11 @@ int main(){
     for(auto language:{Language::English,Language::Chinese}){
         setLanguage(language);
         checkFrameRendering();
-        checkStableAnchors();
+        checkStableAnchors(false);
+        checkStableAnchors(true);
         checkGroupedRendering();
+        checkStripGaps();
+        singleRowRendering();
     }
     checkShadowSpans();
     p.spacing=1;
@@ -456,5 +605,5 @@ int main(){
     SelectObject(dc,original);
     DeleteObject(bmp);
     DeleteDC(dc);
-    std::puts("HUD: live Chinese/English switch, 3 spacing levels, fixed captions and units, stable device rows, 1-60 sensors, 2-4 columns, isolated missing values, 7 DPI levels, alpha, sparse shadows, glyph heights, clipped repaints and GDI reuse passed.");
+    std::puts("HUD: live Chinese/English switch, grouped and single-row pixel order, 3 spacing levels, fixed captions and units, stable device rows, 1-60 sensors, 2-4 columns, isolated missing values, 7 DPI levels, alpha, sparse shadows, glyph heights, clipped repaints and GDI reuse passed.");
 }

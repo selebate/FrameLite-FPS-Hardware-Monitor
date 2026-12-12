@@ -460,6 +460,37 @@ internal static class HoverUI
         Check(File.ReadAllText(Ini)==saved,"Switching spacing altered other preferences");
         Console.WriteLine("Direct readout editing, quick appearance, clear search and spacing apply/cancel passed.");
     }
+    private static void CheckSingleRow()
+    {
+        string saved=File.ReadAllText(Ini);
+        OpenAppearance();
+        Click(196,137);
+        Click(59,502);
+        byte[] normal=Snapshot(null);
+        Send(0x0200,0,PointAt(65,179));Send(PaintProbe,0,0);
+        byte[] left=Snapshot(null);
+        Send(0x0200,0,PointAt(390,179));Send(PaintProbe,0,0);
+        Check(RegionDifference(normal,left,24,265,534,438)>200 &&
+              RegionDifference(left,Snapshot(null),24,265,534,438)>100,"Single row magnifier did not follow pointer");
+        Leave();
+        Check(Counters()[3]==0&&Difference(normal,Snapshot(null))==0,"Magnifier left stale pixels");
+        DragControl(90,179,141,263);
+        Check(RegionDifference(normal,Snapshot(null),24,163,534,438)>100,"Single row did not move");
+        Click(685,660);
+        Check(File.ReadAllText(Ini)==saved,"Cancel wrote the single-row draft");
+        OpenAppearance();Click(196,137);Click(810,660);
+        string single=saved.Replace("HudSingleRow=0","HudSingleRow=1");
+        Check(Hud("HudSingleRow")=="1"&&File.ReadAllText(Ini)==single,"Single row lost columns or settings");
+        long size=Send(PaintProbe,10,0);
+        Check(size!=0,"Cloaked single row outside the monitor or wrapped");
+        Click(324,30);Click(663,557);Click(810,660);
+        Check(File.ReadAllText(Ini)==saved,"Choosing two columns did not restore grouped settings");
+        Click(324,30);Click(570,557);Click(810,660);
+        Check(File.ReadAllText(Ini)==single,"Metrics tab did not switch to single row");
+        OpenAppearance();Click(84,137);Click(810,660);
+        Check(File.ReadAllText(Ini)==saved,"Grouped layout failed to restore the last column count");
+        Console.WriteLine("Single row: magnifier, drag, cancel, apply, both tabs, restore and cloaked 18-metric HUD {0}x{1} passed.",size&65535,size>>16);
+    }
     private static void CheckLanguages()
     {
         byte[] home = Snapshot(null);
@@ -526,7 +557,18 @@ internal static class HoverUI
         CheckDeviceGroups();
         CheckShortcuts();
         CheckAppearance();
+        CheckSingleRow();
         CheckLanguages();
+        // Check persistence before the HUD fixture substitutes its own
+        // in-memory selection for the geometry and chart tests below.
+        string before=File.ReadAllText(Ini);
+        Check(before.Contains("ExportOnEnd=0"),"Automatic export must be opt-in");
+        Click(674,100);
+        Check(File.ReadAllText(Ini)==before.Replace("ExportOnEnd=0","ExportOnEnd=1"),"End export switch changed unrelated settings");
+        Click(714,100);
+        Check(File.ReadAllText(Ini)==before,"End export off did not restore preferences");
+        Thread.Sleep(260);
+        Check(Send(PaintProbe,13,0)==-1 && Counters()[3]==0,"Export transition did not settle");
         long large = Send(PaintProbe, 4, 0);
         long strip = Send(PaintProbe, 5, 0);
         int lw = (int)(large & 65535), lh = (int)(large >> 16);
@@ -555,16 +597,26 @@ internal static class HoverUI
         Leave();Send(PaintProbe,0,0);
         Check(Counters()[3]==0 && Difference(chart,Snapshot(null))==0,"Chart left stale points");
         Console.WriteLine("Chart tooltips and inactive chart header passed.");
-        Check(Send(PaintProbe,8,0)==1,"Cancel did not preserve unexported captures");
+        Check(Send(PaintProbe,8,0)==1 && Send(PaintProbe,12,0)==0,"Disabled auto export wrote a file");
+        Check(Send(PaintProbe,11,0)==1,"Cannot set up manual capture");
+        Click(445,30);Click(803,91);
+        for(int n=0;n<100&&Send(PaintProbe,12,0)==2;n++)Thread.Sleep(25);
+        Check(Send(PaintProbe,12,0)==1,"Manual export in Capture did not finish");
+        Click(690,666);
+        Click(714,100);
+        Thread.Sleep(260);
+        Check(Send(PaintProbe,13,0)==-1 && Counters()[3]==0,"Export transition did not settle");
+        Check(Send(PaintProbe,8,0)==1,"Game exit did not schedule automatic export");
         Click(550,30);
         Check(File.ReadAllText(Ini).Contains("Language=en"),"Language switch while two captures are pending");
         Check(Send(PaintProbe,9,0)==1,"Failed to request save and close");
         Check(bench.WaitForExit(4500),"Save before closing timed out");
         var folder=Path.Combine(Build,"reports");
-        foreach(string game in new[]{"PreviousTest","CurrentTest"}){
-            bool found=false;
+        foreach(string game in new[]{"PreviousTest","CurrentTest","ManualTest","DisabledTest"}){
+            int found=0;
             foreach(string path in Directory.GetFiles(folder,"frames-"+game+"-*.csv")){
-                if(File.GetLastWriteTimeUtc(path)<bench.StartTime.ToUniversalTime().AddSeconds(-1))continue;
+                if(!path.EndsWith("-"+bench.Id+".csv",StringComparison.OrdinalIgnoreCase)||
+                   File.GetLastWriteTimeUtc(path)<bench.StartTime.ToUniversalTime().AddSeconds(-1))continue;
                 var lines=File.ReadAllLines(path);
                 var meta=File.ReadAllText(Path.ChangeExtension(path,".json"));
                 bool prior=game=="PreviousTest";
@@ -572,11 +624,11 @@ internal static class HoverUI
                       lines[lines.Length-1]==(prior?"1,7.000,7.000":"2,9.000,5.000")&&
                       meta.Contains(game+".exe")&&meta.Contains(prior?"RTSS":"PresentMon ETW"),
                       "Exported capture mismatched "+game);
-                found=true;
+                found++;
             }
-            Check(found,"Missing capture "+game);
+            Check(found==(game=="DisabledTest"?0:1),"Unexpected capture count for "+game+" "+found);
         }
-        Console.WriteLine("WM_CLOSE cancel and background save of both captures passed.");
+        Console.WriteLine("Auto CSV switch, animation, disabled stop, manual export, process exit and silent close passed.");
     }
     public static int Main()
     {

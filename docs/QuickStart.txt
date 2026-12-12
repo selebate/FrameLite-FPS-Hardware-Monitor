@@ -1,6 +1,6 @@
 FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64
 
-简体中文  ·  English below
+v0.1.0-preview.3  ·  简体中文  ·  English below
 
 首次启动时，Windows 显示语言为中文则使用简体中文，其余使用英语。
 点窗口顶部的 English 或简体中文可即时切换主窗口和浮窗语言，程序会保存选择并继续采集。
@@ -17,13 +17,16 @@ FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Win
 
 只看帧率不需要另外安装驱动、Afterburner、RTSS 或 PawnIO。
 悬浮窗可点穿，请在“悬浮窗 → 外观与位置”中拖动预览来定位。
+要把所有读数排成一行，请选择“悬浮窗 → 外观与位置 → 横向单行 → 应用更改”。
 首次启动默认关闭硬件监控。在“悬浮窗 → 显示项目”中用中文或英文搜索指标，勾选、排序并应用即可查看硬件数据。
 没有帧率时，仍可查看可用硬件读数。可用项目取决于硬件、驱动和权限。
 两项 Low 使用最近 1 秒的帧间隔。在这一秒内不足 200 个间隔时，两项往往相同。
 内置路径统计应用提交帧，不保证包括帧生成产生的全部显示帧。
 
 重复启动会尝试唤回已有窗口。配置保存在同目录 FrameLite.ini。
-关闭时可选“导出并退出”。reports 文件夹中会保存逐帧 CSV 和同名 JSON，包含游戏进程、采集源和记录窗口等信息。
+概览的“结束时导出”默认关闭，可随时切换，程序会记住选择。开启后，停止监控、游戏退出、切换游戏或采集中关闭 FrameLite 都会自动导出本段有效帧记录。没有新帧时不会自动生成文件。
+请在监控结束前打开开关。若已停止，请在退出前用“采集设置 → 立即导出”。正常退出不再询问是否导出，写入失败时可重试。
+reports 文件夹中会保存逐帧 CSV 和同名 JSON，包含游戏进程、采集源和记录窗口等信息。
 程序只保留当前和上一段的窗口数据。多轮测试时请及时导出，强制结束可能丢失记录。
 详细用法见 docs/USAGE.md，第三方许可见 THIRD_PARTY_NOTICES.md。
 
@@ -38,11 +41,14 @@ The executable is unsigned. Verify the package source and matching SHA-256 check
 2. Open FrameLite.exe. If Windows asks for administrator access, approve it to enable all selected metrics or cancel to see only available readings. To skip the prompt, run FrameLite.exe --no-elevate.
 3. Leave Auto and In-game HUD on. Start your game in borderless windowed mode. If detection fails, choose Select game and pick the rendering process.
 4. Hardware monitoring is off by default. Open Overlay → Metrics, search in English or Chinese, select sensors and choose Apply. To move the click-through HUD, drag it inside Overlay → Appearance.
+5. Choose Overlay → Appearance → Single row → Apply to display all readings on one line.
 
 The built-in FPS collector uses Windows ETW. Some systems require administrator access. You can also use an existing RTSS session. Without a frame source, you can still view available hardware readings.
 Both lows use the last second of frame intervals. Below 200 intervals they use the same slowest frame. Application submissions may omit generated frames.
 
-Select Stop and Export CSV to save a run, or choose Export and exit when closing. The reports folder holds CSV files and matching JSON metadata with the game process, capture source and recording window.
+Auto CSV in Overview is off by default. FrameLite remembers your choice. Turn it on to save frame data when you stop monitoring, switch games, the game exits or you close FrameLite during capture. Automatic export skips recordings with no new frames.
+Enable Auto CSV before the capture ends. If you have already stopped, choose Capture → Export now before exiting. FrameLite closes without a routine export prompt. You can retry failed writes.
+The reports folder holds CSV files and matching JSON metadata with the game process, capture source and recording window.
 FrameLite keeps only the current and previous recordings within their time windows. Export between runs. Settings are saved in FrameLite.ini.
 
 See docs/USAGE.en.md for details and THIRD_PARTY_NOTICES.md for third-party licenses.

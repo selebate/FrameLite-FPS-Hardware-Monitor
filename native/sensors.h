@@ -225,6 +225,7 @@ struct SensorPrefs {
     RefreshPrefs refresh;
     HudStyle style;
     int source=0,period=1,spacing=1;
+    bool exportOnEnd=false;
     const HudMetrics& geometry()const{
         static constexpr HudMetrics layouts[]={
             {4,36,108,94,22,19,5,6},
@@ -233,7 +234,7 @@ struct SensorPrefs {
         };
         return layouts[std::clamp(spacing,0,2)];
     }
-    bool enabled=false;
+    bool enabled=false,singleRow=false;
     int columns=3;
     std::vector<SensorId> order={GpuLoad,GpuTemp,GpuWatts,VramUsed,CpuLoad,RamUsed};
     std::vector<FrameId> frames={FpsNow,Fps1,Fps01,FpsAverage};
@@ -256,19 +257,77 @@ struct SensorPrefs {
     }
     bool hasHardware()const{return enabled&&!order.empty();}
     bool hasOverlay()const{return hasHardware()||!frames.empty();}
+    // A strip reserves space per metric, not per current value. A 2-digit
+    // temperature and a 5-digit clock need very different amounts of room.
+    static int stripField(int slot){
+        if(slot<FrameCount){
+            constexpr int widths[]={50,70,79,84,85,96};
+            static_assert(_countof(widths)==FrameCount);
+            return widths[slot];
+        }
+        auto id=SensorId(slot-FrameCount);
+        if(id>=CoreFirst&&id<=EffectiveLast)return 101;
+        switch(id){
+        case GpuLoad:case FanSpeed:return 58;
+        case GpuTemp:return 63;
+        case CpuLoad:case RamLoad:return 70;
+        case CpuTemp:return 73;
+        case CpuVolts:case SocVolts:case GpuVolts:return 75;
+        case CpuWatts:case GpuWatts:return 82;
+        case RamUsed:case RamFree:case VramUsed:return 80;
+        case GpuFreq:case RamFreq:return 88;
+        case CpuFreq:return 90;
+        case CpuPeak:case CpuEff:return 106;
+        case VramFreq:return 112;
+        case RamHot:case VramTemp:return 97;
+        default:return 89;
+        }
+    }
+    // The renderer and the geometry calculation walk the same ordered cells.
+    // The first cell of each device owns the inline device caption before it.
+    template<class Visit> int stripLayout(Visit visit)const{
+        if(!hasOverlay())return 0;
+        const auto& g=geometry();
+        int x=g.pad;
+        auto append=[&](int slot,bool device){
+            if(device)x+=g.device+g.inset;
+            int w=stripField(slot)+2*(g.inset-1);
+            visit(slot,x,w,device);
+            x+=w;
+        };
+        for(auto f:frames)append(int(f),false);
+        if(hasHardware()){
+            DeviceRows devices(order,4);
+            for(int i=0;i<devices.count();++i){
+                auto id=devices.items[i];
+                append(FrameCount+int(id),i==0||deviceOf(devices.items[i-1])!=deviceOf(id));
+            }
+        }
+        return x+g.pad;
+    }
     int hudWidth()const{
         if(!hasOverlay())return 0;
+        if(singleRow)return stripLayout([](int,int,int,bool){});
         auto& g=geometry();
         int pitch=g.framePitch+((frameVisible(FrameMs)||frameVisible(LongestMs))?12:0);
         int hw=hasHardware()?DeviceRows(order,columns).columns*g.cell+g.device:0;
         return 2*g.pad+std::max(frameCols()*pitch,hw);
     }
     int hudHeight()const{
+        if(singleRow)return hasOverlay()?2*geometry().pad+geometry().frameStep:0;
         if(!hasHardware())return frameHeight();
         auto& g=geometry();
         DeviceRows layout(order,columns);
         return 2*g.pad+frameRows()*g.frameStep+layout.rows*g.rowStep+
                (layout.groups-(frames.empty()?1:0))*g.gap;
+    }
+    int fitDpi(int baseDpi,int availableW,int availableH)const{
+        int desired=style.fontDpi(baseDpi);
+        if(!hasOverlay())return desired;
+        // HudLayer limits both dimensions to 8192 physical pixels.
+        int fitW=std::clamp(availableW,1,8192)*96/hudWidth();
+        int fitH=std::clamp(availableH,1,8192)*96/hudHeight();
+        return std::max(1,std::min({desired,fitW,fitH}));
     }
 
     // Store stable keys, not enumeration indexes. Unknown and repeated keys are ignored.
@@ -280,8 +339,9 @@ struct SensorPrefs {
         out+="\r\n\r\n[Frames]\r\nMetrics=";
         for(size_t i=0;i<frames.size();++i){if(i)out+=",";out+=frameDefs[frames[i]].key;}
         return out+"\r\n"+refresh.encode()+"\r\n[Capture]\r\nSource="+std::to_string(source)+
-            "\r\nPeriodIndex="+std::to_string(period)+"\r\n"+style.encode()+
-            "HudSpacing="+std::to_string(spacing)+"\r\n\r\n[Interface]\r\nLanguage="+
+            "\r\nPeriodIndex="+std::to_string(period)+"\r\nExportOnEnd="+(exportOnEnd?"1":"0")+"\r\n"+style.encode()+
+            "HudSpacing="+std::to_string(spacing)+"\r\nHudSingleRow="+(singleRow?"1":"0")+
+            "\r\n\r\n[Interface]\r\nLanguage="+
             (language==Language::English?"en":"zh-CN")+"\r\n";
     }
     static SensorPrefs decode(std::string_view text) {
@@ -292,6 +352,10 @@ struct SensorPrefs {
             text.remove_prefix(lineEnd==text.npos?text.size():lineEnd+1);
             if(!row.empty()&&row.back()=='\r')row.remove_suffix(1);
             if(p.refresh.decodeLine(row)||p.style.decodeLine(row))continue;
+            if(row=="ExportOnEnd=1")p.exportOnEnd=true;
+            if(row=="ExportOnEnd=0")p.exportOnEnd=false;
+            if(row=="HudSingleRow=1")p.singleRow=true;
+            if(row=="HudSingleRow=0")p.singleRow=false;
             if(row=="Language=en")p.language=Language::English;
             if(row=="Language=zh-CN")p.language=Language::Chinese;
             auto option=[&](std::string_view key,int maximum,int& dest){

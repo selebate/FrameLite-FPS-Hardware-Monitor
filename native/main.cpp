@@ -25,7 +25,7 @@
 namespace fl {
 constexpr wchar_t windowClass[] = L"FrameLiteNative";
 constexpr wchar_t hudClass[] = L"FrameLiteOverlay";
-constexpr UINT_PTR tickId=1,displayId=2;
+constexpr UINT_PTR tickId=1,displayId=2,exportAnimationId=3,exportNoticeId=4;
 constexpr UINT WM_SAMPLE_READY=WM_APP+4;
 constexpr UINT WM_PRESENT_HUD=WM_APP+18;
 constexpr UINT WM_REFRESH_DATA=WM_APP+3;
@@ -78,11 +78,13 @@ class App {
     SensorsWorker sensors;
     std::unique_ptr<Capture> stats,previous;
     uint64_t nextCapture=0;
-    std::future<Reports> saving;
-    enum class Exit { None, AfterExport, Drain, Saving };
+    ReportQueue saving;
+    ULONGLONG animationStart=0;
+    int animationFrom=0;
+    enum class Exit { None, Drain, Saving };
     Exit closing=Exit::None;
     ULONGLONG nextDraw=0, nextCheck=0;
-    DWORD blocked=0;
+    DWORD blocked=0,switchAfterStop=0;
     bool discontinuity=false,menuUp=false,ready=false;
     Notice warning;
     int press=-1;
@@ -101,7 +103,6 @@ class App {
     unsigned panelPaints=0,hudPaints=0;
     bool sensorData=false;
     bool editorTest=false,strictTest=false,refreshUiTest=false;
-    int closeTestChoice=0;
     bool componentTest=false,checkedFrames=false;
     int tempReads=0,wattsReads=0;
     bool pawnTest=false;
@@ -183,7 +184,10 @@ class App {
 #endif
     void redraw(int index=-1) {
         if (index<0) InvalidateRect(mainWin,nullptr,FALSE);
-        else {auto r=panelView.bounds(m.box(index));InvalidateRect(mainWin,&r,FALSE);}
+        else {
+            auto r=panelView.bounds(m.box(index));InvalidateRect(mainWin,&r,FALSE);
+            if(index==AutoExport&&m.tab()==Home)dirty({425,m.limited&&!m.framesReady()?153:263,426,32});
+        }
     }
     void dirty(Box box){
         auto rc=panelView.bounds(box);
@@ -392,7 +396,8 @@ class App {
     void rateAction(int id){
         using R=RefreshPanel;
         auto& r=m.rate;
-        if(!R::enabled(id,m.pid!=0))return;
+        if(!m.rateEnabled(id))return;
+        if(id==R::ExportNow){exportSelection();return;}
         if(id==R::CancelRates){closeRates();update(true);return;}
         if(id==R::Stop){if(!finishing)stopManual();redraw();return;}
         if(id==R::Access){accessInfo();return;}
@@ -451,7 +456,7 @@ class App {
         int current=key.hwnd==rateInputs[0]?0:key.hwnd==rateInputs[1]?1:r.focus+2;
         int delta=GetKeyState(VK_SHIFT)<0?-1:1;
         int next=current;
-        do{next=(next+total+delta)%total;}while(next>=2&&!R::enabled(next-2,m.pid!=0));
+        do{next=(next+total+delta)%total;}while(next>=2&&!m.rateEnabled(next-2));
         if(next<2)focusRate(next);
         else {SetFocus(mainWin);r.focus=next-2;}
         redraw();return true;
@@ -533,9 +538,11 @@ class App {
             if(ChooseColorW(&cc))field=cc.rgbResult;
         }else if(id>=C::Compact&&id<=C::Relaxed){
             e.draft.spacing=id-C::Compact;e.align();
+        }else if(id==C::Grouped||id==C::SingleRow){
+            e.draft.singleRow=id==C::SingleRow;
         }else{
             C::choose(s,id);
-            if(id==C::DefaultStyle){e.draft.spacing=1;e.align();}
+            if(id==C::DefaultStyle){e.draft.spacing=1;e.draft.singleRow=false;e.align();}
         }
         dirty({0,60,W,H-60});
     }
@@ -554,6 +561,9 @@ class App {
         int x=panelView.logical(GET_X_LPARAM(lp)),y=panelView.logical(GET_Y_LPARAM(lp));
         auto mark=[&](int id){if(id>=0)dirty(C::box(id));};
         auto setHot=[&](int i){
+            if(i==C::Drag&&C::magnifiable(e.draft)){
+                if(a.inspectX!=x){a.inspectX=x;mark(C::Drag);}
+            }else a.inspectX=-1;
             if(a.hover==i)return;
             mark(std::exchange(a.hover,i));mark(i);
         };
@@ -565,6 +575,7 @@ class App {
             return true;
         case WM_LBUTTONDOWN:
             mark(std::exchange(a.focus,-1));a.pressed=a.hit(e.draft,x,y);
+            if(a.inspectX>=0){a.inspectX=-1;mark(C::Drag);}
             if(a.pressed>=0){
                 SetFocus(h);SetCapture(h);mark(a.pressed);
                 if(a.pressed==C::Drag)a.beginDrag(e.draft,x,y);
@@ -634,6 +645,11 @@ class App {
 #ifdef FRAMELITE_TEST
         if(switches<6)trialLog[switches++]=pid;
 #endif
+        // Automatic hand-off reuses a live trace without calling end().
+        if(m.pid){
+            if(m.prefs.exportOnEnd&&m.rtssSource())readRtss();
+            exportAtEnd();
+        }
         if(stats&&stats->hasFrames()){previous=std::move(stats);m.previousName=m.name;}
         m.started=GetTickCount64();m.duration=0;
         following=autoStart;m.desktop=false;exitedAt=0;rtss.resetAuto();
@@ -673,8 +689,9 @@ class App {
         readStats(true);
         timer(250);
         status(reason);
+        exportAtEnd();
 #ifdef FRAMELITE_TEST
-        benchEnd=GetTickCount64()+1800;
+        if(!refreshUiTest)benchEnd=GetTickCount64()+1800;
 #endif
     }
     void interval(uint32_t us){
@@ -727,9 +744,8 @@ class App {
         auto& st=shown.style;
         int designW=shown.hudWidth(),designH=shown.hudHeight();
         int inset=MulDiv(st.inset,int(dpi),96);
-        int maxDpi=std::min(int(mi.rcMonitor.right-mi.rcMonitor.left-2*inset)*96/designW,
-                            int(mi.rcMonitor.bottom-mi.rcMonitor.top-2*inset)*96/designH);
-        hudView.dpi(std::max(1,std::min(st.fontDpi(int(dpi)),maxDpi)));
+        hudView.dpi(shown.fitDpi(int(dpi),int(mi.rcMonitor.right-mi.rcMonitor.left-2*inset),
+                                          int(mi.rcMonitor.bottom-mi.rcMonitor.top-2*inset)));
         int width=hudView.s(designW),height=hudView.s(designH);
         auto pos=st.place(mi.rcMonitor,width,height,int(dpi));
         if(!IsWindowVisible(hud)||hudPos.x!=pos.x||hudPos.y!=pos.y||hudSize.cx!=width||hudSize.cy!=height){
@@ -766,7 +782,7 @@ class App {
         // The compact HUD needs only the current second when the panel is minimized.
         m.duration=unsigned((now-m.started)/1000);
         bool hadVisibleFrames=!m.output().frames.empty();
-        const bool previouslyShowing=m.framesShown;
+        const bool previouslyShowing=m.framesShown,wasExportable=m.canExport();
         readStats(visible&&m.tab()==Home);
         unsigned interval=m.framesReady()?m.prefs.refresh.display():m.sensorsOnly()?1000u:250u;
         nextDraw=nextRefresh(force?0:nextDraw,now,interval);
@@ -789,6 +805,7 @@ class App {
             else if(!m.limited||m.framesReady()||previouslyShowing||force||before!=m.status)dirty({0,60,W,401});
             else dirty({0,60,W,78});
         }
+        if(m.rate.open&&visible&&wasExportable!=m.canExport())dirtyRate(RefreshPanel::ExportNow);
 #ifdef FRAMELITE_TEST
         if(m.samples.any())sensorData=true;
         if(!firstCount && m.r.count && overlay){
@@ -884,8 +901,7 @@ class App {
                closing==Exit::None&&!m.exporting&&IsWindowEnabled(mainWin);
     }
     void tick() {
-        if(m.exporting&&!menuUp&&(closing==Exit::Saving||IsWindowEnabled(mainWin))&&
-           saving.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+        if(m.exporting&&!menuUp&&(closing!=Exit::None||IsWindowEnabled(mainWin))&&saving.ready()){
             finishExport();return;
         }
         if(closing==Exit::Saving)return;
@@ -921,7 +937,9 @@ class App {
             if(pm.takeFinal(submissions,freq,gen,lost)){
                 for(const auto& event:submissions)receiveFrame(event,freq,gen);
                 end(lost?Notice{L"已停止。跟踪期间系统报告丢失事件，结果仅供参考。",L"Capture stopped. Windows reported lost events, so results may be incomplete."}:Notice{L"已停止，保留本次数据。",L"Capture stopped. Your data is available to export."},true);
-                if(closing==Exit::Drain)saveBeforeClose();
+                auto next=std::exchange(switchAfterStop,DWORD{});
+                if(closing==Exit::Drain)finishClose();
+                else if(next)start(next,false);
             }
             return;
         }
@@ -1005,7 +1023,8 @@ class App {
             uiMessage(mainWin,tr(L"请等当前记录导出完成，再申请管理员权限。",L"Wait for the export to finish before requesting administrator access."),tr(L"采集权限",L"Capture permissions"),MB_OK|MB_ICONINFORMATION);
             return;
         }
-        if(unsaved()&&!ask(tr(L"重启会清除未导出的记录。是否继续申请管理员权限？",L"Restarting will discard unexported frames. Request administrator access anyway?")))return;
+        if((unsaved()||m.exportFailed||saving.pending())&&
+           !ask(tr(L"重启会清除未导出的记录。是否继续申请管理员权限？",L"Restarting will discard unexported frames. Request administrator access anyway?")))return;
         elevated();
     }
     void menuTarget(){
@@ -1027,8 +1046,12 @@ class App {
         }
         auto pid=items[i-1].pid;
         if(m.pid&&pid!=m.pid){
-            if(!ask(tr(L"切换游戏并开始新一段统计吗？上一段将保留在「导出 CSV」中，直到再次切换或退出。",L"Switch games and start a new capture? You can export this capture from Export CSV until you switch again or exit.")))return;
-            if(m.pid)end(Notice{L"已结束上一段记录。",L"Previous capture stopped."},true);
+            if(!ask(tr(L"切换游戏并开始新一段统计吗？上一段可在「采集设置」中导出，直到再次切换或退出。",L"Start a new capture for this game? The previous one remains available under Capture until you switch again or exit.")))return;
+            if(m.pid){
+                m.automatic=false;following=false;
+                stopManual();
+                if(finishing){switchAfterStop=pid;return;}
+            }
         }
         m.automatic=false;following=false;
         select(pid);dropTrial();
@@ -1038,114 +1061,127 @@ class App {
     bool unsaved()const{
         return (stats&&stats->dirty())||(previous&&previous->dirty());
     }
-    void exportFailed(const Text& message){
+    void redrawExport(){
+        if(m.rate.open)dirty({210,70,666,46});
+        else if(!m.editor.open)redraw(AutoExport);
+    }
+    void toggleEndExport(){
+        auto prefs=m.prefs;
+        prefs.exportOnEnd=!prefs.exportOnEnd;
+        if(!savePrefs(prefs))return;
+        animationFrom=m.exportSlide>=0?m.exportSlide:(m.prefs.exportOnEnd?100:0);
+        m.prefs.exportOnEnd=m.available.exportOnEnd=prefs.exportOnEnd;
+        m.exportSaved=false;
+        KillTimer(mainWin,exportNoticeId);
+        KillTimer(mainWin,exportAnimationId);
+        m.exportSlide=-1;
+        BOOL animate=FALSE;
+        if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0)&&animate&&
+           !IsIconic(mainWin)&&SetTimer(mainWin,exportAnimationId,16,nullptr)){
+            animationStart=GetTickCount64();
+            m.exportSlide=animationFrom;
+        }
+        redrawExport();
+    }
+    void advanceExportSwitch(){
+        auto elapsed=GetTickCount64()-animationStart;
+        if(elapsed>=160||m.tab()!=Home||IsIconic(mainWin)){
+            m.exportSlide=-1;
+            KillTimer(mainWin,exportAnimationId);
+        }else{
+            double t=elapsed/160.;
+            double smooth=t*t*(3.-2.*t);
+            m.exportSlide=animationFrom+int(std::lround(((m.prefs.exportOnEnd?100:0)-animationFrom)*smooth));
+        }
+        if(m.tab()==Home)dirty(buttons[AutoExport]);
+    }
+    void exportError(DWORD code){
+        m.exporting=false;m.exportFailed=true;m.exportSaved=false;
         closing=Exit::None;
-        m.exporting=false;
         EnableWindow(mainWin,TRUE);
         redraw();
-        uiMessage(mainWin,message.c_str(),tr(L"导出失败 · 记录仍保留在内存中",L"Export failed · Capture kept in memory"),MB_OK|MB_ICONWARNING);
+        const auto message=fmt(tr(
+            L"未能保存记录（Windows 错误 %lu）。请检查 reports 文件夹和磁盘空间，然后在「采集设置」重试导出。",
+            L"Could not save the capture (Windows error %lu). Check the reports folder and free space, then retry under Capture."),code);
+        uiMessage(mainWin,message.c_str(),tr(L"导出失败 · 保留在内存中",L"Export failed · Capture kept in memory"),MB_OK|MB_ICONWARNING);
     }
-    void beginExport(Capture* first,Capture* second=nullptr){
+    void beginExport(Capture* selected,bool automatic){
         try{
-            Reports jobs;
-            if(first)jobs.emplace_back(*first);
-            if(second)jobs.emplace_back(*second);
-            saving=std::async(std::launch::async,saveReports,std::move(jobs));
-            m.exporting=true;
-            redraw(Export);
-        }catch(...){exportFailed(tr(L"无法启动导出任务，请稍后重试。",L"Could not start the export. Try again later."));}
+            if(selected)saving.enqueue(*selected,automatic);
+            else saving.resume(); // explicit retry of the retained snapshot
+            m.exporting=saving.busy();
+            if(m.exporting){m.exportFailed=false;m.exportSaved=false;}
+            redrawExport();
+        }catch(...){exportError(ERROR_NOT_ENOUGH_MEMORY);}
+    }
+    void exportAtEnd(){
+        if(m.prefs.exportOnEnd&&stats&&stats->dirty())beginExport(stats.get(),true);
     }
     void finishExport(){
-        Reports results;
-        try{results=saving.get();}
-        catch(...){exportFailed(tr(L"未能写完记录。请检查磁盘空间后重试。",L"Could not finish writing the capture. Check disk space and try again."));return;}
-        m.exporting=false;
-        Text message;
-        bool failed=false;
-        for(const auto& job:results){
-            job.acknowledge(stats.get());job.acknowledge(previous.get());
-            if(job.error){
-                failed=true;
-                message+=job.name+fmt(tr(L" 未能导出（Windows 错误 %lu）。请检查 reports 目录和磁盘空间。\n",L" could not be exported (Windows error %lu). Check the reports folder and disk space.\n"),job.error);
-            }else message+=fmt(tr(L"已导出 %zu 个帧间隔\n",L"Exported %zu frame intervals\n"),job.rows.size())+job.path+L"\n";
-        }
-        if(failed){exportFailed(message);return;}
+        DWORD error=0;
+        try{error=saving.complete(stats.get(),previous.get());}
+        catch(...){error=ERROR_NOT_ENOUGH_MEMORY;}
+        if(error){exportError(error);return;}
+        m.exporting=saving.busy();
+        if(m.exporting)return;
         if(closing==Exit::Saving){DestroyWindow(mainWin);return;}
-        redraw(Export);
-        if(closing==Exit::AfterExport){
-            closing=Exit::None;PostMessageW(mainWin,WM_CLOSE,0,0);return;
-        }
-        uiMessage(mainWin,message.c_str(),tr(L"FrameLite  ·  导出 CSV",L"FrameLite  ·  Export CSV"),MB_OK);
+        // Successful background exports must not steal focus from a game.
+        m.exportSaved=SetTimer(mainWin,exportNoticeId,2400,nullptr)!=0;
+        redrawExport();
     }
-    void saveBeforeClose(){
-        Capture* currentJob=stats&&stats->dirty()?stats.get():nullptr;
-        Capture* priorJob=previous&&previous->dirty()?previous.get():nullptr;
-        if(!currentJob&&!priorJob){
-            uiMessage(mainWin,tr(L"没有新的帧记录，本次未生成导出文件。",L"No new frame intervals to export. No file was created."),L"FrameLite",MB_OK|MB_ICONINFORMATION);
-            DestroyWindow(mainWin);return;
-        }
-        closing=Exit::Saving;
-        beginExport(currentJob,priorJob);
-    }
-    int closeChoice(){
-#ifdef FRAMELITE_TEST
-        return closeTestChoice;
-#else
-        const TASKDIALOG_BUTTON actions[]={{IDYES,tr(L"导出并退出",L"Export and exit")},{IDNO,tr(L"直接退出",L"Exit without saving")},{IDCANCEL,tr(L"取消",L"Cancel")}};
-        TASKDIALOGCONFIG d{};
-        d.cbSize=sizeof(d);d.hwndParent=mainWin;
-        d.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_POSITION_RELATIVE_TO_WINDOW;
-        d.pszWindowTitle=L"FrameLite";
-        d.pszMainInstruction=m.pid?tr(L"正在监控，退出前要导出记录吗？",L"Monitoring is active. Export frames before exiting?"):tr(L"还有未导出的帧记录，要先保存吗？",L"Export unsaved frames before exiting?");
-        d.pszContent=previous&&previous->dirty()?
-            tr(L"将保存上一段及当前记录中尚未导出的数据。直接退出将丢弃未保存的记录。",L"Export saves unsaved data from both the current and previous captures. Exiting without saving discards it."):
-            tr(L"导出会先停止采集，将有效帧记录保存到 reports 文件夹。直接退出将丢弃未保存的记录。",L"Export stops monitoring and saves recorded frame intervals in the reports folder. Exiting without saving discards unsaved data.");
-        d.cButtons=_countof(actions);d.pButtons=actions;d.nDefaultButton=IDCANCEL;
-        int choice=IDCANCEL;
-        if(FAILED(TaskDialogIndirect(&d,&choice,nullptr,nullptr)))
-            choice=uiMessage(mainWin,tr(L"退出前导出帧记录吗？\n选「否」会丢弃未保存的记录。",L"Export frames before exiting?\nChoosing No discards unsaved data."),L"FrameLite",
-                               MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONQUESTION);
-        return choice;
-#endif
+    void finishClose(){
+        if(closing!=Exit::Drain)return;
+        if(m.exporting){closing=Exit::Saving;return;}
+        DestroyWindow(mainWin);
     }
     void requestClose(){
         if(!ready||menuUp||closing!=Exit::None||!IsWindowEnabled(mainWin))return;
 #ifdef FRAMELITE_TEST
-        if(!closeTestChoice){DestroyWindow(mainWin);return;}
+        if(!refreshUiTest){DestroyWindow(mainWin);return;}
 #endif
-        if(m.exporting){closing=Exit::AfterExport;return;}
         if((m.editor.open&&m.editor.changed(m.prefs))||
            (m.rate.open&&m.rate.changed(m.prefs.refresh,m.source,m.period))){
             navigate(Home,true);
             if(m.editor.open||m.rate.open)return;
         }
-        if(!m.pid&&!unsaved()){DestroyWindow(mainWin);return;}
-        if(m.sensorsOnly()&&!unsaved()){
-            if(ask(tr(L"当前仅监控硬件，没有未导出的帧记录。要停止监控并退出吗？",L"Only hardware monitoring is active. There are no unsaved frames. Stop monitoring and exit?")))DestroyWindow(mainWin);
+        // Only a failed write needs a separate decision. The normal close
+        // path follows the saved switch and never asks for export consent.
+        if(m.exportFailed&&saving.pending()){
+            menuUp=true;
+            int result=uiMessage(mainWin,tr(
+                L"上次导出失败，退出前要重试吗？\n\n选「否」会丢弃所有未保存的记录，包括当前采集。选「取消」可返回程序。",
+                L"Retry the failed export before exiting?\n\nNo discards all unsaved data, including any active capture. Cancel returns to FrameLite."),
+                L"FrameLite",MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONWARNING);
+            menuUp=false;
+            if(result==IDNO){DestroyWindow(mainWin);return;}
+            if(result!=IDYES)return;
+            beginExport(nullptr,false);
+            if(m.exportFailed)return;
+        }else if(m.exportFailed&&
+                 !ask(tr(L"未能导出记录。确定丢弃未保存的记录并退出吗？",L"Export failed. Discard unsaved data and exit?"))){
             return;
         }
-        menuUp=true;
-        int choice=closeChoice();
-        menuUp=false;
-        if(choice==IDNO){DestroyWindow(mainWin);return;}
-        if(choice!=IDYES)return;
         closing=Exit::Drain;
         EnableWindow(mainWin,FALSE);
-        if(m.pid&&!finishing)stopManual();
-        if(!finishing)saveBeforeClose();
+        if(m.pid&&m.prefs.exportOnEnd){
+            if(!finishing)stopManual();
+            if(finishing)return; // consume the last ETW buffer before snapshotting
+        }
+        finishClose();
     }
     void exportSelection(){
-        bool last=false;
+        if(m.exporting||finishing)return;
+        if(m.exportFailed&&saving.pending()){beginExport(nullptr,false);return;}
+        auto* selected=stats.get();
         if(previous){
             Text a=tr(L"当前记录    ",L"Current capture    ")+m.name,b=tr(L"上一段    ",L"Previous capture    ")+m.previousName;
             const wchar_t* labels[]={a.c_str(),b.c_str()};
-            int i=m.r.count?choose(buttons[Export],labels,2):1;
+            auto box=RefreshPanel::box(RefreshPanel::ExportNow);
+            int i=selected&&selected->hasFrames()?choose({box.x,box.y,box.w,box.h},labels,2):1;
             if(i<0)return;
-            last=i==1;
+            if(i==1)selected=previous.get();
         }
-        auto* selected=last?previous.get():stats.get();
-        if(!selected)return;
-        beginExport(selected);
+        if(selected&&selected->hasFrames())beginExport(selected,false);
     }
     void action(int i){
         if(i<0||!m.enabled(i)||menuUp||finishing||closing!=Exit::None)return;
@@ -1193,7 +1229,7 @@ class App {
             if(!persist(prefs))return;
             syncSensors();break;
         }
-        case Export:exportSelection();return;
+        case AutoExport:toggleEndExport();return;
         default:return;
         }
         update(true);redraw();
@@ -1229,13 +1265,13 @@ class App {
     int mainHit(LPARAM lp)const{return m.hit(panelView.logical(GET_X_LPARAM(lp)),panelView.logical(GET_Y_LPARAM(lp)));}
     void chartHover(int j){
         if(m.chart==j)return;
-        m.chart=j;dirty({45,300,812,146});
+        m.chart=j;dirty({38,296,819,150});
     }
     HCURSOR cursorFor(POINT pt)const{
         int x=panelView.logical(pt.x),y=panelView.logical(pt.y);
         if(headHit(x,y)>=0)return LoadCursorW(nullptr,IDC_HAND);
         if(m.rate.open){
-            if(RefreshPanel::enabled(RefreshPanel::hit(x,y),m.pid!=0))return LoadCursorW(nullptr,IDC_HAND);
+            if(m.rateEnabled(RefreshPanel::hit(x,y)))return LoadCursorW(nullptr,IDC_HAND);
         }else if(m.editor.open){
             if(m.editor.styling){
                 auto& a=m.editor.appearance;
@@ -1262,20 +1298,47 @@ class App {
                 return rateInputs[0]&&SendMessageW(rateInputs[0],EM_GETCUEBANNER,
                     reinterpret_cast<WPARAM>(cue),_countof(cue))&&!wcscmp(cue,searchCue());
             }
-            if(wp==8){
-                if(m.pid||m.tab()!=Home||m.exporting)return 0;
-                previous=std::make_unique<Capture>(++nextCapture,L"PreviousTest.exe",11,60,true);
-                previous->add(7000);
-                stats=std::make_unique<Capture>(++nextCapture,L"CurrentTest.exe",22,300,false);
-                stats->add(4000);stats->add(5000);
-                closeTestChoice=IDCANCEL;
-                SendMessageW(h,WM_CLOSE,0,0);
-                closeTestChoice=0;
-                return IsWindow(h)&&unsaved()&&stats->dirty()&&previous->dirty()&&closing==Exit::None;
+            if(wp==8||wp==9||wp==11){
+                // Simulate valid frame intervals, with no trace, game or driver.
+                if(m.pid||m.tab()!=Home)return 0;
+                if(wp==9){previous=std::move(stats);m.previousName=m.name;}
+                m.pid=GetCurrentProcessId();m.started=GetTickCount64();
+                m.name=wp==11?L"ManualTest.exe":!m.prefs.exportOnEnd?L"DisabledTest.exe":
+                       wp==8?L"PreviousTest.exe":L"CurrentTest.exe";
+                stats=std::make_unique<Capture>(++nextCapture,m.name,m.pid,wp==8?60:300,wp==8);
+                if(wp==8)stats->add(7000);
+                else {stats->add(4000);stats->add(5000);}
+                if(wp==9){
+                    SendMessageW(h,WM_CLOSE,0,0);
+                    return 1;
+                }
+                end({},wp==11);
+                return m.exporting==m.prefs.exportOnEnd;
             }
-            if(wp==9&&unsaved()){
-                closeTestChoice=IDYES;
-                return PostMessageW(h,WM_CLOSE,0,0);
+            if(wp==12)return m.exporting?2:m.exportFailed?-1:m.exportSaved?1:0;
+            if(wp==13)return m.exportSlide;
+            if(wp==10){
+                BOOL hidden=FALSE;
+                if(!hud||m.pid||m.tab()!=Home||!m.prefs.singleRow||!m.prefs.hasHardware()||
+                   FAILED(DwmGetWindowAttribute(hud,14,&hidden,sizeof(hidden)))||!(hidden&1))return 0;
+                auto saved=m.prefs;
+                m.prefs.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
+                m.prefs.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,CpuVolts,RamUsed};
+                auto& style=m.prefs.style;
+                style.x=500;style.y=0;style.size=24;style.inset=10;
+                drawHud(h);
+                RECT r{};GetWindowRect(hud,&r);
+                MONITORINFO mi{};mi.cbSize=sizeof(mi);
+                GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi);
+                int dpi=GetDpiForWindow(hud),pad=MulDiv(style.inset,dpi,96);
+                int width=mi.rcMonitor.right-mi.rcMonitor.left-2*pad;
+                int scale=m.prefs.fitDpi(dpi,width,mi.rcMonitor.bottom-mi.rcMonitor.top-2*pad);
+                bool fits=IsWindowVisible(hud)&&r.left>=mi.rcMonitor.left+pad&&r.right<=mi.rcMonitor.right-pad&&
+                    r.top==mi.rcMonitor.top+pad&&r.bottom-r.top==MulDiv(36,scale,96)&&
+                    r.right-r.left==MulDiv(m.prefs.hudWidth(),scale,96)&&
+                    SendMessageW(hud,WM_NCHITTEST,0,0)==HTTRANSPARENT;
+                ShowWindow(hud,SW_HIDE);m.prefs=saved;
+                return fits?MAKELONG(r.right-r.left,r.bottom-r.top):0;
             }
             if(wp==6){
                 // Use the same cloaked HUD, but move it to the opposite corner
@@ -1523,6 +1586,10 @@ class App {
             break;
         case WM_SAMPLE_READY:if(ready)sampleReady();return 0;
         case WM_TIMER:
+            if(wp==exportAnimationId){advanceExportSwitch();return 0;}
+            if(wp==exportNoticeId){
+                KillTimer(h,exportNoticeId);m.exportSaved=false;redrawExport();return 0;
+            }
             if(wp==displayId){
                 KillTimer(mainWin,displayId);
                 if(ready)update();
@@ -1575,6 +1642,7 @@ class App {
             ready=false;
             if(rateFont){DeleteObject(rateFont);rateFont=nullptr;}
             KillTimer(h,tickId);KillTimer(h,displayId);
+            KillTimer(h,exportAnimationId);KillTimer(h,exportNoticeId);
             if(process){CloseHandle(process);process=nullptr;}
             if(hud)DestroyWindow(hud);
             pm.shutdown();rtss.close();sensors.stop();

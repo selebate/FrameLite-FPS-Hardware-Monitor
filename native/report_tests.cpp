@@ -5,12 +5,55 @@
 #include <fstream>
 namespace fs=std::filesystem;
 using namespace fl;
+static std::vector<uint64_t> written;
+static bool refuse=false;
+static DWORD writeFixture(Report& job){
+    if(refuse)return ERROR_DISK_FULL;
+    written.push_back(job.id);
+    return ERROR_SUCCESS;
+}
+static void queueTests(){
+    ReportQueue queue(writeFixture);
+    Capture first(1,L"Game.exe",8,60,false),next(2,L"Next.exe",9,120,true);
+    queue.enqueue(first,true);assert(!queue.pending()&&!queue.busy());
+    first.add(8000);
+    queue.enqueue(first,false);
+    queue.enqueue(first,true); // same revision ending while a manual save is in flight
+    next.add(4000);queue.enqueue(next,true);
+    auto finish=[&](){
+        for(int i=0;i<300&&!queue.ready();++i)Sleep(5);
+        assert(queue.ready());
+        return queue.complete(&next,&first);
+    };
+    assert(!finish()&&!first.dirty()&&next.dirty());
+    next.add(9000);
+    queue.enqueue(next,true);
+    assert(!finish()&&next.dirty());
+    assert(!finish()&&!next.dirty()&&written==std::vector<uint64_t>({1,2,2}));
+    queue.enqueue(next,true);
+    assert(!queue.pending());
+    refuse=true;
+    next.add(4000);queue.enqueue(next,true);
+    assert(finish()==ERROR_DISK_FULL&&queue.pending()&&!queue.busy()&&next.dirty());
+    refuse=false;
+    queue.resume();
+    assert(!finish()&&!queue.pending()&&!next.dirty()&&written.size()==4);
+    refuse=true;
+    first.add(3000);queue.enqueue(first,true);
+    assert(finish()==ERROR_DISK_FULL&&queue.pending()&&!queue.busy());
+    refuse=false;
+    next.add(1000);queue.enqueue(next,true);
+    assert(!finish()&&!first.dirty()&&queue.busy());
+    assert(!finish()&&!next.dirty()&&!queue.pending()&&written.size()==6);
+    std::puts("End export: empty session, manual overlap, game switch, new frames, write failure and retry passed.");
+}
 static std::string read(const fs::path& path){
     std::ifstream input(path,std::ios::binary);
     assert(input);
     return {std::istreambuf_iterator<char>(input),{}};
 }
 int main(){
+    queueTests();
     auto directory=fs::temp_directory_path()/(L"FrameLite-report-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     assert(fs::create_directory(directory));
     Capture a(1,L"A:游戏\"/<>?.exe",81,60,false);

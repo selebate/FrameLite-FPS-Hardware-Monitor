@@ -139,6 +139,47 @@ static void projectedSensors(){
     check(m.output().encode()==original,"full launch restores all configured content");
 }
 
+static void singleRowProjection(){
+    Model m;
+    m.limited=true;m.pid=12;
+    auto& p=m.prefs;
+    p.enabled=p.singleRow=true;p.columns=4;
+    p.frames={Fps01,FrameMs,FpsNow,Fps1,LongestMs,FpsAverage};
+    p.order={GpuTemp,CpuLoad,VramTemp,RamUsed};
+    const auto original=p.encode();
+    CompactHud hud;
+    auto width=[&](){
+        check(m.refreshOutput()&&m.output().singleRow,"limited view retains single-row style");
+        auto& shown=m.output();
+        if(!shown.hasOverlay()){
+            check(!hud.render(m,shown,96)&&!shown.hudHeight()&&!shown.hudWidth(),"no empty strip");
+            return 0;
+        }
+        check(hud.render(m,shown,96)&&hud.layer().height()==2*p.geometry().pad+p.geometry().frameStep&&
+              hud.layer().width()==shown.hudWidth(),"limited HUD resizes to exactly one visible row");
+        return hud.layer().width();
+    };
+    m.samples.data[CpuLoad]={0,Origin::Windows};
+    m.samples.data[RamUsed]={14.3,Origin::Windows};
+    int hardware=width();
+    check(hardware>0&&m.output().order==std::vector<SensorId>{CpuLoad,RamUsed}&&
+          m.output().frames.empty()&&m.deviceRows()==2,"hidden GPU group and no FPS do not leave empty gaps");
+    m.r.count=10;m.r.stale=false;m.r.game={10,134,76,51,7.46};m.r.worstMs=19.6;m.r.average=144;
+    int mixed=width();
+    check(mixed>hardware&&m.output().frames==p.frames,"all six frame metrics join the hardware row");
+    m.r.stale=true;
+    int stale=width();
+    check(stale>hardware&&stale<mixed&&!m.output().frameVisible(FrameMs),"stale frame time shrinks the row");
+    m.r.stale=false;m.samples.data[GpuTemp]={50,Origin::NVML};
+    check(width()>mixed&&m.output().order.front()==GpuTemp&&m.deviceRows()==3,"GPU returns at original position");
+    m.frameLost=true;m.samples.data[GpuTemp]={};
+    check(width()==hardware,"lost frame source restores the original sensor-only width");
+    m.samples={};
+    check(!width()&&p.encode()==original,"no readings and no changes to saved single-row selection");
+    m.editor.begin(p);m.editor.draft.singleRow=false;
+    check(m.editor.changed(p),"layout alone counts as a pending edit");
+}
+
 static void pagesAndMasks(){
     Model m;m.limited=true;m.prefs.enabled=true;m.prefs.order.clear();
     for(int i=0;i<SensorCount;++i){
@@ -192,13 +233,13 @@ static void frameSources(){
             m.frameLost=true;m.refreshOutput();
         }
         m.pid=0;
-        check(m.refreshOutput()&&m.framesReady()&&m.enabled(Export)&&m.output().frames==m.prefs.frames,
+        check(m.refreshOutput()&&m.framesReady()&&m.canExport()&&m.output().frames==m.prefs.frames,
               "stopped capture retains recorded data");
         check(m.prefs.encode()==original,"source fallback never rewrites the saved preferences");
     }
 }
 
 int main(){
-    startupDecisions();singleInstance();projectedSensors();pagesAndMasks();frameSources();
-    std::puts("Access: simulated startup consent, retry isolation, sensor visibility, HUD, hit targets, paging, ETW/RTSS and settings passed.");
+    startupDecisions();singleInstance();projectedSensors();singleRowProjection();pagesAndMasks();frameSources();
+    std::puts("Access: simulated startup consent, retry isolation, sensor visibility, grouped and single-row HUD, hit targets, paging, ETW/RTSS and settings passed.");
 }

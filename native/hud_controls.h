@@ -4,7 +4,7 @@
 struct HudControls {
     enum { Items,Appearance,DefaultStyle,Hardware,Cancel,Apply,Anchor,
            FirstTheme=Anchor+9,Smaller=FirstTheme+4,Larger,Digits,Labels,Plate,
-           Horizontal,Vertical,Inset,Size,Transparency,Compact,Regular,Relaxed,Drag,Count };
+           Horizontal,Vertical,Inset,Size,Transparency,Compact,Regular,Relaxed,Grouped,SingleRow,Drag,Count };
     struct Theme {const wchar_t *zh,*en;COLORREF value,label,background;};
     static constexpr Theme themes[]={
         {L"雾银",L"Silver",RGB(245,249,252),RGB(178,201,214),RGB(13,23,34)},
@@ -34,6 +34,7 @@ struct HudControls {
         case Horizontal:case Vertical:case Inset:return {227,475+(id-Horizontal)*47,235,30};
         case Transparency:return {565,563,295,30};
         case Compact:case Regular:case Relaxed:return {348+62*(id-Compact),123,60,31};
+        case Grouped:case SingleRow:return {27+114*(id-Grouped),123,112,31};
         case Drag:return scene;
         default:return {};
         }
@@ -60,18 +61,42 @@ struct HudControls {
         if(!p.hasOverlay())return baseDpi;
         // Preserve travel even if the sample must shrink to fit this thumbnail.
         int room=2*p.style.inset+40;
-        int cap=std::min((scene.w-std::max(90,room))*baseDpi/p.hudWidth(),
-                         (scene.h-std::max(80,room))*baseDpi/p.hudHeight());
-        return std::max(1,std::min(p.style.fontDpi(baseDpi),cap));
+        return p.fitDpi(baseDpi,MulDiv(scene.w-std::max(90,room),baseDpi,96),
+                        MulDiv(scene.h-std::max(80,room),baseDpi,96));
+    }
+    static bool magnifiable(const SensorPrefs& p){
+        return p.singleRow&&p.hasOverlay()&&previewDpi(p)<p.style.fontDpi(96);
     }
     static EditorBox sample(const SensorPrefs& p){
         if(!p.hasOverlay())return {};
         int dpi=previewDpi(p);
         int w=MulDiv(p.hudWidth(),dpi,96),h=MulDiv(p.hudHeight(),dpi,96);
+        if(p.singleRow)h=std::max(h,12); // keep even very long samples draggable
         auto pt=p.style.place(bounds,w,h,96);
         return {int(pt.x),int(pt.y),w,h};
     }
-    int hover=-1,pressed=-1,focus=-1;
+    // Snap the magnifier to complete fields. Never show half a number or
+    // leave a device badge at the right edge without its first reading.
+    struct Detail {int start,width;};
+    static Detail detail(const SensorPrefs& p,int pixelWidth,int limit,int focus){
+        int edge[int(FrameCount)+int(SensorCount)+1]{},n=0;
+        int width=p.stripLayout([&](int,int x,int w,bool){edge[++n]=x+w;});
+        if(!n||pixelWidth<=limit)return {0,pixelWidth};
+        for(int i=1;i<n;++i)edge[i]=MulDiv(edge[i],pixelWidth,width);
+        edge[n]=pixelWidth;
+        int left=0;
+        while(left+1<n&&edge[left+1]<=focus)++left;
+        int right=left+1;
+        for(;;){
+            bool moreLeft=left>0&&edge[right]-edge[left-1]<=limit;
+            bool moreRight=right<n&&edge[right+1]-edge[left]<=limit;
+            if(!moreLeft&&!moreRight)break;
+            if(moreLeft&&(!moreRight||focus-edge[left]<edge[right]-focus))--left;
+            else ++right;
+        }
+        return {edge[left],edge[right]-edge[left]};
+    }
+    int hover=-1,pressed=-1,focus=-1,inspectX=-1;
     POINT grip{};
     int hit(const SensorPrefs& p,int x,int y)const{
         for(int i=0;i<Drag;++i)if(box(i).contains(x,y))return i;

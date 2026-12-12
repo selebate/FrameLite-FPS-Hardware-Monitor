@@ -15,7 +15,7 @@ struct EditorBox {
 struct SensorEditor {
     enum { CpuTab, RamTab, GpuTab, FramesTab, AllTab, SelectedTab,
         PrevPage,NextPage,Up,Down,Remove,Two,Three,Four,Defaults,Clear,Help,Cancel,Enable,
-        Compact,Regular,Relaxed,Hardware,PrevList,NextList,Items,Appearance,ClearSearch,ControlCount,
+        Compact,Regular,Relaxed,Hardware,PrevList,NextList,Items,Appearance,ClearSearch,SingleRow,ControlCount,
         ScrollBar=ControlCount,Left=32,Right=64,HardwareRight=80,Rows=11,Top=218,Step=36,Limit=HardwareRight+32 };
     static constexpr EditorBox controls[ControlCount]={
         {180,184,50,30},{230,184,50,30},{130,184,50,30},{80,184,50,30},{30,184,50,30},{280,184,50,30},
@@ -24,7 +24,8 @@ struct SensorEditor {
         {627,541,75,34},{707,541,75,34},{787,541,75,34},
         {615,78,114,34},{124,644,97,36},{24,644,94,36},{634,644,102,36},{747,644,129,36},
         {627,480,75,34},{707,480,75,34},{787,480,75,34},{743,78,133,34},{248,147,35,31},{290,147,35,31},
-        HudControls::box(HudControls::Items),HudControls::box(HudControls::Appearance),{208,148,28,29}
+        HudControls::box(HudControls::Items),HudControls::box(HudControls::Appearance),{208,148,28,29},
+        {533,541,90,34}
     };
     static_assert(_countof(controls)==ControlCount);
     bool open=false,frame=true,styling=false;
@@ -136,7 +137,7 @@ struct SensorEditor {
     void begin(const SensorPrefs& p){*this=SensorEditor{};draft=p;layout=DeviceRows(p.order,p.columns);open=true;frame=!p.frames.empty()||p.order.empty();rebuild();}
     bool changed(const SensorPrefs& p)const{
         return draft.frames!=p.frames||draft.order!=p.order||draft.enabled!=p.enabled||
-            draft.spacing!=p.spacing||draft.columns!=p.columns||draft.style!=p.style;
+            draft.spacing!=p.spacing||draft.columns!=p.columns||draft.style!=p.style||draft.singleRow!=p.singleRow;
     }
     int hwTop() const{return draft.frames.empty()?191:182+draft.frameRows()*37+8;}
     int rowStep()const{return 27+draft.spacing*4;}
@@ -305,9 +306,10 @@ struct SensorEditor {
         else if(i==Remove)toggle(frame?int(draft.frames[active]):FrameCount+int(layout.items[active]));
         else if(i>=Compact&&i<=Relaxed)draft.spacing=i-Compact;
         else if(i==Hardware)draft.enabled=!draft.enabled;
-        else if(i>=Two&&i<=Four)draft.columns=2+i-Two;
+        else if(i==SingleRow)draft.singleRow=true;
+        else if(i>=Two&&i<=Four){draft.singleRow=false;draft.columns=2+i-Two;}
         else if(i==Defaults){
-            draft.frames=SensorPrefs{}.frames;draft.spacing=1;
+            draft.frames=SensorPrefs{}.frames;draft.spacing=1;draft.singleRow=false;
             draft.order=SensorPrefs{}.order;draft.columns=3;frame=true;first=active=0;
         }else if(i==Clear){
             if(frame)draft.frames.clear();else{draft.order.clear();draft.enabled=false;}

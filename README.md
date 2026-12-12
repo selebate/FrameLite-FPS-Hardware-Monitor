@@ -4,13 +4,15 @@
 
 在游戏内查看 FPS、1% Low、0.1% Low、帧时间和硬件读数。FrameLite 使用原生 C++，支持 Windows x64、前台游戏自动识别、可点穿的浮窗和逐帧 CSV 导出。
 
-**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
+**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-windows-x64.zip)** · [v0.1.0-preview.3 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-source.zip)
+
+**本版新增**　将 FPS、两项 Low 和硬件读数排成一行，或按设备分组显示。想保存跑分记录，可在监控结束前打开「结束时导出」。开关默认关闭，[查看保存方式](docs/USAGE.md#保存记录)。
+
+![横向单行浮窗，帧率与 GPU、CPU、RAM 的模拟读数](docs/images/single-row.png)
 
 完整解压运行包，双击 `FrameLite.exe`。窗口顶部可随时切换简体中文和英语。升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
 
 **只看帧率时，无需安装 MSI Afterburner、RTSS 或 PawnIO。** 内置 [PresentMon](https://github.com/GameTechDev/PresentMon) 通过 Windows ETW 读取帧提交事件。部分电脑需要管理员权限才能开始采集。
-
-![三项帧率的单行浮窗，使用模拟数据](docs/images/fps.png)
 
 [快速开始](#快速开始) · [硬件兼容性](#硬件兼容性) · [使用手册](docs/USAGE.md) · [构建与测试](BUILDING.md) · [第三方组件](THIRD_PARTY_NOTICES.md)
 
@@ -28,12 +30,18 @@
 
 ## 运行效果
 
-![FrameLite 概览，展示帧率、近期帧时间峰值和硬件分组。所有数值为模拟数据](docs/images/overview.png)
+![监控概览，示例已打开「结束时导出」。帧率和硬件读数均为模拟数据](docs/images/overview.png)
 
 - **看瞬时卡顿**。FPS、1% Low 和 0.1% Low 从第一个有效帧间隔开始显示。曲线保留近 12 秒的峰值，鼠标指向某一时刻即可查看耗时。
-- **改显示内容**。点击概览中的数字直接定位到对应项目。帧率和硬件分别排序，GPU、CPU、RAM 独立换行，硬件每行可排 2、3、4 项。
+- **改显示内容**。点击概览中的数字即可编辑对应项目。默认按设备分组，每行可排 2、3、4 项。想让浮窗只占一行，选择「悬浮窗 → 外观与位置 → 横向单行 → 应用更改」。[查看悬停放大示例](docs/images/single-detail.png)
 - **调浮窗外观**。在预览区拖动定位，或使用九宫格。字号、配色、背景透明度和读数间距独立可调。背景完全透明时文字依然可见。
-- **记录一次测试**。载入场景后点「清零」，结束后点「停止监控 → 导出 CSV」。可选最近 60、120 或 300 秒，也可在关闭窗口时选择「导出并退出」。[保存记录](docs/USAGE.md#保存记录)
+- **保存测试记录**。开启「结束时导出」，载入场景后点「清零」，测完点「停止监控」。程序会把最近 60、120 或 300 秒内的有效帧记录写到 `reports/`。要临时保存一次，选择「采集设置 → 立即导出」。
+
+只显示帧率
+
+![三项帧率的单行浮窗，使用模拟数据](docs/images/fps.png)
+
+按设备分组
 
 ![标准间距的分组浮窗，使用模拟数据](docs/images/overlay.png)
 
@@ -77,6 +85,6 @@
 
 ## 配置、隐私和许可
 
-设置保存在程序目录的 `FrameLite.ini`，手动导出的逐帧 CSV 和同名 JSON 位于 `reports/`。导出文件名和元数据中包含进程信息。程序在本地读取前台窗口和进程信息，没有内置遥测上传、自动更新或驱动安装功能。关闭程序后可备份或移走 INI 来恢复默认设置。
+设置保存在程序目录的 `FrameLite.ini`，导出的逐帧 CSV 和同名 JSON 位于 `reports/`。导出文件名和元数据中包含进程信息。程序在本地读取前台窗口和进程信息，没有内置遥测上传、自动更新或驱动安装功能。关闭程序后可备份或移走 INI 来恢复默认设置。
 
 FrameLite 原创代码采用 [MIT 许可证](LICENSE)，Copyright © 2026 selebate。[第三方组件](THIRD_PARTY_NOTICES.md)保留各自的许可证与版权声明。

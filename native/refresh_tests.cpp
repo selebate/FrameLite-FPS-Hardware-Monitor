@@ -10,6 +10,11 @@ int main(){
         "Order=gpu.usage,gpu.temp,gpu.power,gpu.memory,cpu.usage,ram.used,cpu.clock,gpu.clock,gpu.fan,cpu.power\r\n"
         "\r\n[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01\r\n";
     SensorPrefs initial=SensorPrefs::decode(old);
+    assert(!initial.exportOnEnd&&!SensorPrefs::decode("ExportOnEnd=10\n").exportOnEnd);
+    auto enabled=initial;enabled.exportOnEnd=true;
+    auto loadedExport=SensorPrefs::decode(enabled.encode());
+    assert(loadedExport.exportOnEnd&&loadedExport.encode()==enabled.encode());
+    loadedExport.exportOnEnd=false;assert(loadedExport.encode()==initial.encode());
     assert(languageFor(0x0404)==Language::Chinese&&languageFor(0x0804)==Language::Chinese);
     assert(languageFor(0x0c04)==Language::Chinese&&languageFor(0x0409)==Language::English);
     assert(languageFor(0x0411)==Language::English&&initial.language==defaultLanguage());

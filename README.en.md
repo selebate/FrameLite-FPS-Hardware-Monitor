@@ -4,11 +4,13 @@
 
 See live FPS, 1% Low, 0.1% Low, frame times and hardware readings while you play. FrameLite is a native C++ app for Windows x64. It detects the foreground game, draws a click-through overlay and exports frame times to CSV.
 
-**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
+**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-windows-x64.zip)** · [v0.1.0-preview.3 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-source.zip)
+
+**New in this preview** · Keep FPS, both lows and hardware readings on one line, or group them by device. To save a run automatically, turn on **Auto CSV** before the capture ends. It is off by default. [How saving works](docs/USAGE.en.md#saving-recordings)
+
+![Single row with sample FPS, GPU, CPU and RAM readings](docs/images/en/single-row.png)
 
 Extract the full package and open `FrameLite.exe`. Choose **English** or **简体中文** at the top of the window to switch the app and overlay while capture continues. To upgrade, export any recordings you want to keep and exit the old version. Copy your existing `FrameLite.ini` next to the new executable to keep your settings.
-
-![Single-row FPS overlay with sample readings](docs/images/en/fps.png)
 
 [Quick start](#quick-start) · [User guide](docs/USAGE.en.md) · [Hardware support](#hardware-support) · [Build from source](#build-from-source) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -25,11 +27,17 @@ The built-in [PresentMon](https://github.com/GameTechDev/PresentMon) collector r
 
 ## Reading the dashboard
 
-![Overview with sample FPS readings, frame-time peaks and device groups](docs/images/en/overview.png)
+![Overview with Auto CSV enabled, frame-time peaks and simulated readings](docs/images/en/overview.png)
 
 - **Spot a stutter.** Hover over the chart to inspect peaks from the last 12 seconds. Each point shows the longest frame interval in a 100 ms slice.
-- **Customize the overlay.** Click a reading to edit it. Group CPU, GPU and RAM readings in rows of two to four, then adjust placement, size, colors, spacing and background transparency under **Overlay → Appearance**.
-- **Save a run.** Once the scene loads, select **Reset**. At the end, select **Stop** and **Export CSV**. You can retain the last 60, 120 or 300 seconds. [How recording and export work](docs/USAGE.en.md#saving-recordings)
+- **Customize the overlay.** Click a reading to edit it. Under **Overlay → Appearance**, choose **Grouped** for two to four columns per device or **Single row** for all readings on one line. Select **Apply** to save. [See the magnified preview](docs/images/en/single-detail.png)
+- **Save a run.** Turn on **Auto CSV** in **Overview**. Once the scene loads, select **Reset**. Select **Stop** to save the last 60, 120 or 300 seconds of recorded frames to `reports/`. For a one-time snapshot, use **Capture → Export now**.
+
+FPS only
+
+![Single-row FPS overlay with sample readings](docs/images/en/fps.png)
+
+Grouped by device
 
 ![Grouped overlay with sample values and standard spacing](docs/images/en/overlay.png)
 

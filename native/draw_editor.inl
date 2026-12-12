@@ -91,13 +91,13 @@ void drawEditor(const Model& m){
         if(t!=L"—"&&id>=FrameMs)t+=L" ms";
         return t;
     };
-    rect(0,60,W,H-60,bg);
+    rect(0,60,W,H-60,canvas);
     editorTitle(e);
     button(E::Defaults,tr(L"恢复默认布局",L"Reset layout"));
     text(tr(L"硬件监控",L"Hardware"),752,78,80,34,13,hot(E::Hardware)?accent:ink);
     toggle(832,86,d.enabled);
     if(visible({24,136,310,486})){
-        roundBox(24,136,310,486,10,bg,line);
+        sheet({24,136,310,486});
         roundBox(36,146,203,33,6,bg,line);
         text(L"\uE721",43,147,21,31,14,muted,3,DT_CENTER);
         if(!e.query.empty()){
@@ -141,7 +141,7 @@ void drawEditor(const Model& m){
     }
     if(visible(previewBox)){
         scenery();
-        text(tr(L"拖动调整顺序",L"Drag to reorder"),367,141,125,33,13,bg,1);
+        text(d.singleRow?tr(L"单行 · 拖动排序",L"Single row order"):tr(L"拖动调整顺序",L"Drag to reorder"),367,141,125,33,13,bg,1);
         text(fmt(tr(L"%d px   ·   透明度 %d%%",L"%d px   ·   %d%% transparent"),d.style.size,d.style.transparency),485,141,285,33,12,bg,0,DT_RIGHT);
         if(d.hasHardware()&&e.lastRow()>0){
             button(E::PrevPage,L"↑");button(E::NextPage,L"↓");
@@ -169,7 +169,7 @@ void drawEditor(const Model& m){
             }
             int sz=13;
             const int margin=8;
-            if(b.w<116&&(english()||title.size()>3||number.size()>8)){
+            if(b.w<116&&(frame||english()||title.size()>3||number.size()>8)){
                 text(title,b.x+margin,b.y,b.w-2*margin,b.h/2,10,d.style.label);
                 text(number,b.x+margin,b.y+b.h/2-1,b.w-2*margin,b.h/2+1,11,c,2,DT_RIGHT);
             }else{
@@ -206,18 +206,25 @@ void drawEditor(const Model& m){
     button(E::Up,crossUp?tr(L"整组上移",L"Group ↑"):tr(L"前移",L"Up"));
     button(E::Down,crossDown?tr(L"整组下移",L"Group ↓"):tr(L"后移",L"Down"));
     button(E::Remove,tr(L"移除",L"Remove"),false,danger);
-    roundBox(352,464,524,127,10,bg,line);
+    sheet({352,464,524,127});
     rect(367,527,494,1,line);
     text(tr(L"读数间距",L"Spacing"),370,473,157,24,14,ink,1);
     text(tr(L"调整行距和列间留白",L"Space between rows and columns"),370,496,222,19,12,muted);
-    text(tr(L"硬件列数",L"Hardware columns"),370,534,172,24,14,ink,1);
-    text(tr(L"同一设备超出列数后换行",L"Extra metrics wrap within each device."),370,557,238,20,12,muted);
+    text(tr(L"浮窗布局",L"HUD layout"),370,534,156,24,14,ink,1);
+    text(d.singleRow?tr(L"上方网格仅用于排序",L"Grid for sorting only"):
+         tr(L"按设备分组换行",L"Columns per device"),370,557,156,20,12,muted);
     for(int group=0;group<2;++group){
         int start=group?E::Two:E::Compact;
-        roundBox(624,group?538:477,241,40,8,panel);
+        roundBox(group?530:624,group?538:477,group?335:241,40,8,panel);
+        if(group){
+            auto b=e.box(E::SingleRow);
+            bool active=d.singleRow;
+            if(active||hot(E::SingleRow))roundBox(b.x,b.y,b.w,b.h,6,active?bg:pale,active?line:CLR_INVALID);
+            text(tr(L"横向单行",L"Single row"),b.x,b.y,b.w,b.h,13,active||hot(E::SingleRow)?accent:muted,active?1:0,DT_CENTER);
+        }
         for(int j=0;j<3;++j){
             auto b=e.box(start+j);
-            bool selected=j==(group?d.columns-2:d.spacing);
+            bool selected=group?(!d.singleRow&&j==d.columns-2):j==d.spacing;
             if(selected||hot(start+j))roundBox(b.x,b.y,b.w,b.h,6,selected?bg:pale,selected?line:CLR_INVALID);
             text(group?fmt(tr(L"%d 列",L"%d cols"),j+2):Text(HudControls::spacingLabel(j)),b.x,b.y,b.w,b.h,13,
                 selected||hot(start+j)?accent:muted,selected?1:0,DT_CENTER);

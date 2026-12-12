@@ -3,6 +3,7 @@
 #include <string>
 #include <cmath>
 #include <algorithm>
+#include <optional>
 #include <cstdarg>
 #include "stats.h"
 #include "chart_axis.h"
@@ -11,10 +12,10 @@
 
 namespace fl {
 using Text = std::wstring;
-constexpr COLORREF bg=RGB(255,255,255),dark=RGB(16,29,43),panel=RGB(243,246,249),
-    line=RGB(220,228,235),muted=RGB(92,111,131),ink=RGB(22,37,54),
+constexpr COLORREF bg=RGB(255,255,255),dark=RGB(15,29,47),panel=RGB(237,243,248),
+    canvas=RGB(245,248,251),line=RGB(214,225,235),muted=RGB(84,105,128),ink=RGB(22,37,54),
     mint=RGB(88,229,191),blue=RGB(146,198,255),amber=RGB(255,202,121),
-    accent=RGB(0,118,99),danger=RGB(183,63,54),pale=RGB(228,246,240),
+    accent=RGB(0,115,98),danger=RGB(183,63,54),pale=RGB(222,246,239),
     soft=RGB(169,191,208),gridLine=RGB(49,69,85);
 constexpr int W=900, H=700, HomeHeight=H;
 constexpr int periods[] = {60,120,300};
@@ -47,21 +48,23 @@ inline Text metric(const Reading& r,int col,bool active) {
 
 
 using Box=EditorBox;
-enum Button { Home,Configure,Refresh,Overlay,Auto,Target,Source,Toggle,Sensors,Reset,Export,
+enum Button { Home,Configure,Refresh,Overlay,Auto,Target,Source,Toggle,Sensors,Reset,AutoExport,
     EditItems,PrevHw,NextHw,Access,EditStyle,SwitchLanguage,NumButtons,
     MetricStart=32,SensorStart=64 };
 constexpr Box buttons[NumButtons]={
     {160,0,106,60},{272,0,104,60},{384,0,122,60},{730,8,146,44},
     {67,98,131,30},{24,64,306,34},{204,98,160,30},{752,79,124,40},
-    {24,470,132,38},{558,79,72,40},{637,79,106,40},
+    {24,470,132,38},{537,79,63,40},{608,79,136,40},
     {614,471,124,36},{440,473,67,32},{516,473,77,32},
-    {382,79,161,40},{746,471,130,36},{508,13,88,34}
+    {370,79,158,40},{746,471,130,36},{508,13,88,34}
 };
 constexpr Box chartBox{48,302,748,139}, previewBox{352,136,524,272};
 struct Model {
     DWORD pid=0,selected=0;
     bool automatic=true,overlay=true,fallback=false,trackingDisplay=false;
     bool needAccess=false,desktop=false,limited=false,frameLost=false,exporting=false;
+    bool exportFailed=false,exportSaved=false;
+    int exportSlide=-1;
     DWORD accessError=ERROR_SUCCESS;
     ULONGLONG started=0;
     unsigned duration=0;
@@ -118,9 +121,13 @@ struct Model {
         case Access:return !pid;
         case Source:return true;
         case Reset:return pid!=0;
-        case Export:return !exporting&&(r.count>0||!previousName.empty());
+        case AutoExport:return true;
         default:return true;
         }
+    }
+    bool canExport()const{return !exporting&&(exportFailed||r.count||!previousName.empty());}
+    bool rateEnabled(int i)const{
+        return i==RefreshPanel::ExportNow?canExport():RefreshPanel::enabled(i,pid!=0);
     }
     Box metricBox(int slot)const{
         int n=int(output().frames.size()),cols=n>4?3:std::max(1,n);
@@ -209,18 +216,69 @@ class View {
         SelectObject(dc_,GetStockObject(DC_PEN));SetDCPenColor(dc_,color);
         MoveToEx(dc_,s(x),s(y),nullptr);LineTo(dc_,s(x2),s(y2));
     }
+    // A small pen is selected for one path only. Restore before deleting it.
+    void path(POINT* points,int count,int width,COLORREF color){
+        HPEN pen=CreatePen(PS_SOLID,std::max(1,s(width)),color);
+        if(!pen)return;
+        auto old=SelectObject(dc_,pen);
+        Polyline(dc_,points,count);
+        SelectObject(dc_,old);
+        DeleteObject(pen);
+    }
+    void waitingGlyph(int cy){
+        for(int r:{26,20,15}){
+            auto color=r==26?RGB(20,51,65):r==20?RGB(20,68,79):RGB(20,85,90);
+            roundBox(450-r,cy-r,2*r,2*r,r,color);
+        }
+        POINT pulse[]={{s(438),s(cy)},{s(443),s(cy)},{s(447),s(cy-7)},{s(452),s(cy+7)},
+                       {s(456),s(cy-2)},{s(458),s(cy)},{s(462),s(cy)}};
+        path(pulse,_countof(pulse),2,mint);
+    }
+    static COLORREF mix(COLORREF a,COLORREF b,int weight){
+        auto channel=[=](int x,int y){return (x*(100-weight)+y*weight+50)/100;};
+        return RGB(channel(GetRValue(a),GetRValue(b)),channel(GetGValue(a),GetGValue(b)),
+                   channel(GetBValue(a),GetBValue(b)));
+    }
+    void gradient(Box b,int radius,COLORREF left,COLORREF right){
+        auto r=bounds(b);
+        if(!RectVisible(dc_,&r))return;
+        int saved=SaveDC(dc_);
+        HRGN clip=saved?CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,s(2*radius),s(2*radius)):nullptr;
+        bool ok=false;
+        if(clip&&ExtSelectClipRgn(dc_,clip,RGN_AND)!=ERROR){
+            auto vertex=[](LONG x,LONG y,COLORREF c){
+                return TRIVERTEX{x,y,COLOR16(GetRValue(c)*257),COLOR16(GetGValue(c)*257),COLOR16(GetBValue(c)*257),0};
+            };
+            TRIVERTEX v[]={vertex(r.left,r.top,left),vertex(r.right,r.bottom,right)};
+            GRADIENT_RECT range{0,1};
+            ok=GradientFill(dc_,v,2,&range,1,GRADIENT_FILL_RECT_H)!=FALSE;
+        }
+        if(clip)DeleteObject(clip);
+        if(saved)RestoreDC(dc_,saved);
+        if(!ok)roundBox(b.x,b.y,b.w,b.h,radius,left);
+    }
+    void sheet(Box b,int radius=11){
+        if(!visible({b.x-1,b.y,b.w+2,b.h+3}))return;
+        roundBox(b.x-1,b.y+2,b.w+2,b.h+1,radius+1,RGB(232,238,244));
+        roundBox(b.x,b.y,b.w,b.h,radius,bg,line);
+    }
     void chevron(int x,int y,COLORREF color){
         stroke(x-4,y-2,x,y+2,color);stroke(x,y+2,x+5,y-3,color);
     }
-    void toggle(int x,int y,bool on){
-        roundBox(x,y,34,18,9,on?accent:RGB(162,177,190));
-        roundBox(x+(on?19:3),y+3,12,12,6,bg);
+    void toggle(int x,int y,bool on,int slide=-1){
+        int pct=slide<0?(on?100:0):std::clamp(slide,0,100);
+        auto track=mix(RGB(163,178,194),accent,pct);
+        int knob=x+3+MulDiv(16,pct,100);
+        roundBox(x,y,34,18,9,track);
+        roundBox(knob,y+4,12,12,6,mix(track,dark,25));
+        roundBox(knob,y+3,12,12,6,bg);
     }
     void control(Box b,Text label,bool hot=false,bool enabled=true,bool primary=false,COLORREF color=ink){
         if(!visible(b))return;
         auto fill=primary?(hot?RGB(0,97,78):accent):hot&&enabled?panel:bg;
         if(primary&&!enabled)fill=RGB(136,191,180);
-        roundBox(b.x,b.y,b.w,b.h,7,fill,primary?fill:line);
+        if(primary&&enabled)gradient(b,9,fill,hot?RGB(0,123,106):RGB(0,140,118));
+        else roundBox(b.x,b.y,b.w,b.h,9,hot&&enabled?pale:fill,hot&&enabled?RGB(132,202,187):line);
         text(label,b.x,b.y,b.w,b.h,13,!enabled&&!primary?RGB(159,170,183):primary?bg:color,primary?1:0,DT_CENTER);
     }
     void header(const Model& m){
@@ -237,12 +295,13 @@ class View {
         for(int i=0;i<3;++i){
             auto b=buttons[i];bool active=i==m.tab();
             if(!visible(b))continue;
+            if(active||m.hover==i)roundBox(b.x+3,11,b.w-6,38,10,active?pale:panel);
             auto c=active||m.hover==i?accent:muted;
             int content=english()?(i==Home?87:76):(i==Configure?66:80);
             int start=b.x+(b.w-content)/2;
             text(icon[i],start,0,20,60,16,c,3);
             text(title[i],start+24,0,b.w-24,60,14,c,active?1:0);
-            if(active)rect(start-3,57,content+7,3,accent);
+            if(active)roundBox(b.x+b.w/2-14,55,28,3,1,accent);
         }
         const auto lang=buttons[SwitchLanguage];
         bool hot=m.hover==SwitchLanguage||m.focus==SwitchLanguage;
@@ -260,8 +319,8 @@ class View {
     void session(const Model& m){
         if(!visible({0,60,W,78}))return;
         auto hot=[&](int i){return m.hover==i||m.focus==i;};
-        roundBox(24,76,39,43,11,pale);
-        text(L"\uE7FC",24,76,39,43,22,accent,3,DT_CENTER);
+        gradient({24,77,40,42},12,RGB(202,241,231),RGB(222,240,248));
+        text(L"\uE7FC",24,77,40,42,22,accent,3,DT_CENTER);
         Text title=m.pid||m.r.count?m.name:m.selected?m.target:m.automatic?tr(L"等待游戏",L"Waiting for a game"):tr(L"选择游戏进程",L"Select game");
         if(hot(Target))roundBox(68,65,262,32,6,panel);
         text(title,76,65,225,32,16,hot(Target)?accent:ink,1);
@@ -278,14 +337,26 @@ class View {
         if(m.accessButton())control(buttons[Access],m.limited?tr(L"以管理员重启",L"Run as admin"):tr(L"查看采集权限",L"Check access"),hot(Access),true,false,m.limited?accent:danger);
         else{
             auto state=m.pid?(m.limited&&!m.framesReady()&&m.output().hasHardware()?tr(L"仅硬件",L"Sensors"):m.r.stale?tr(L"等待帧",L"Waiting"):m.desktop?tr(L"后台采集",L"Background"):tr(L"监控中",L"Active")):m.r.count?tr(L"已停止",L"Stopped"):tr(L"待机",L"Idle");
-            roundBox(361,83,96,32,16,m.pid?pale:panel);
-            roundBox(374,96,7,7,4,m.pid?accent:muted);
-            text(state,383,83,71,32,english()?12:13,m.pid?accent:muted,1,DT_CENTER);
-            if(m.r.count)text(fmt(L"%02u:%02u:%02u",m.duration/3600,m.duration/60%60,m.duration%60),463,80,86,38,14,muted,2,DT_CENTER);
+            roundBox(360,83,94,32,16,m.pid?pale:panel);
+            roundBox(368,92,14,14,7,m.pid?RGB(179,235,217):line);
+            roundBox(372,96,6,6,3,m.pid?accent:muted);
+            text(state,381,83,71,32,english()?12:13,m.pid?accent:muted,1,DT_CENTER);
+            if(m.r.count)text(fmt(L"%02u:%02u:%02u",m.duration/3600,m.duration/60%60,m.duration%60),455,80,80,38,14,muted,2,DT_CENTER);
         }
         control(buttons[Reset],tr(L"清零",L"Reset"),hot(Reset),m.enabled(Reset));
-        control(buttons[Export],m.exporting?tr(L"导出中…",L"Saving…"):tr(L"导出 CSV",L"Export CSV"),hot(Export),m.enabled(Export));
-        control(buttons[Toggle],m.pid?tr(L"■  停止监控",L"■  Stop"):m.selected?tr(L"开始监控",L"Start"):tr(L"手动选择游戏",L"Select game"),hot(Toggle),true,!m.pid,m.pid?danger:ink);
+        auto b=buttons[AutoExport];
+        if(visible(b)){
+            bool on=m.prefs.exportOnEnd;
+            roundBox(b.x,b.y,b.w,b.h,9,on?pale:bg,hot(AutoExport)?accent:on?RGB(170,224,209):line);
+            text(tr(L"结束时导出",L"Auto CSV"),b.x+4,b.y,84,b.h,13,on||hot(AutoExport)?accent:ink,1,DT_CENTER);
+            toggle(b.x+91,b.y+11,on,m.exportSlide);
+        }
+        if(m.pid){
+            auto stop=buttons[Toggle];
+            roundBox(stop.x,stop.y,stop.w,stop.h,9,hot(Toggle)?RGB(255,225,222):RGB(255,241,239),RGB(247,202,196));
+            roundBox(stop.x+(english()?35:24),stop.y+15,10,10,3,danger);
+            text(tr(L"停止监控",L"Stop"),stop.x+15,stop.y,stop.w-12,stop.h,13,danger,1,DT_CENTER);
+        }else control(buttons[Toggle],m.selected?tr(L"开始监控",L"Start"):tr(L"手动选择游戏",L"Select game"),hot(Toggle),true,true);
     }
     void metrics(const Model& m){
         if(!visible({40,148,820,106}))return;
@@ -297,9 +368,11 @@ class View {
             auto id=m.output().frames[i];auto b=m.metricBox(i);
             bool multiRow=b.h<90,hot=m.hover==MetricStart+i;
             if(!visible(b))continue;
-            if(hot)roundBox(b.x+1,b.y,b.w-3,b.h,6,RGB(29,52,72));
-            if(b.x!=43)rect(b.x,b.y+5,1,b.h-10,gridLine);
-            int x=b.x+(b.x==43?8:29),w=b.w-(x-b.x)-10;
+            auto tone=CompactHud::color(id);
+            auto tile=mix(RGB(24,40,60),tone,hot?15:5);
+            int top=b.y+(multiRow?2:0),ht=b.h-(multiRow?4:0);
+            roundBox(b.x+4,top,b.w-8,ht,10,tile,mix(tile,tone,hot?55:12));
+            int x=b.x+19,w=b.w-37;
             auto v=metric(m.r,id,m.pid!=0);
             Text name=CompactHud::label(id);if(id>=FrameMs)name+=L" (ms)";
             if(multiRow){
@@ -307,22 +380,36 @@ class View {
                 text(v,x+106,b.y,w-106,b.h,v.size()>6?20:26,CompactHud::color(id),2,DT_RIGHT);
                 continue;
             }
-            text(name,x,b.y+7,w,22,14,RGB(220,234,244),1);
+            roundBox(x+1,b.y+15,6,6,3,tone);
+            text(name,x+14,b.y+7,w-14,22,14,RGB(224,238,249),1);
             const int font=v.size()>7?30:v.size()>5?36:48;
-            text(v,x,b.y+27,w,63,font,CompactHud::color(id),2);
+            text(v,x,b.y+27,w,63,font,tone,2);
             if(hot)text(L"\uE70F",b.x+b.w-37,b.y+5,26,27,13,soft,3,DT_CENTER);
         }
     }
 
+    bool exportHint(const Model& m,int y){
+        auto hint=m.exportFailed?tr(L"导出失败，请在采集设置中重试",L"Export failed. Retry under Capture."):
+            m.exporting?tr(L"正在保存帧记录…",L"Saving frame data…"):
+            m.exportSaved?tr(L"已保存至 reports 文件夹",L"Saved to the reports folder"):
+            m.hover==AutoExport||m.focus==AutoExport?
+                (m.prefs.exportOnEnd?tr(L"结束时自动保存 CSV 和 JSON",L"Save CSV and JSON when capture ends"):
+                tr(L"自动导出已关，退出时不会询问",L"Auto CSV is off. Exit without prompting.")):nullptr;
+        if(!hint)return false;
+        text(hint,511,y,340,32,12,m.exportFailed?amber:m.exportSaved?mint:soft,1,DT_RIGHT);
+        return true;
+    }
     void plot(const Model& m){
         if(!visible({42,259,820,196}))return;
         rect(47,259,806,1,gridLine);
         text(tr(L"帧时间峰值",L"Frame time peaks"),48,260,english()?134:107,38,14,bg,1);
         text(tr(L"近 12 秒   ·   每 100 ms 取峰值",L"Last 12 seconds   ·   Peak per 100 ms"),english()?197:163,260,300,38,12,soft);
+        exportHint(m,263);
         if(!m.framesReady()){
+            waitingGlyph(331);
             text(m.needAccess?tr(L"内置帧率采集权限不足",L"Built-in capture needs more permissions"):m.pid?tr(L"等待首个有效帧间隔",L"Waiting for the first frame interval"):m.automatic?tr(L"进入游戏后自动开始监控",L"Monitoring starts when you enter a game"):tr(L"选择游戏进程即可开始监控",L"Select a game to start monitoring"),
-                58,317,784,35,17,bg,1,DT_CENTER);
-            text(m.status.text(),56,358,788,28,13,soft,0,DT_CENTER);
+                58,361,784,35,17,bg,1,DT_CENTER);
+            text(m.status.text(),56,396,788,28,13,soft,0,DT_CENTER);
             return;
         }
         const auto& p=m.r.peaks;
@@ -351,33 +438,42 @@ class View {
         }
         tick(maxMs);
         int start=0;while(start<119&&p[start]==0)++start;
-        // One polygon and two lines for all 120 bins, regardless of the display scale.
+        // All three strokes share the actual 120-bin path. No animation or
+        // extra sampling loop is needed to give the chart a soft edge.
         POINT points[122]{};
         int count=0;
         for(int i=start;i<120;++i)points[count++]={s(px(i)),s(py(i))};
         if(count>1){
             points[count]={s(px(119)),s(419)};
             points[count+1]={s(px(start)),s(419)};
-            SelectObject(dc_,GetStockObject(DC_BRUSH));SetDCBrushColor(dc_,RGB(24,61,69));
+            SelectObject(dc_,GetStockObject(DC_BRUSH));SetDCBrushColor(dc_,RGB(18,65,76));
             SelectObject(dc_,GetStockObject(NULL_PEN));Polygon(dc_,points,count+2);
-            SelectObject(dc_,GetStockObject(DC_PEN));SetDCPenColor(dc_,mint);
-            Polyline(dc_,points,count);
-            for(int i=0;i<count;++i)--points[i].y;
-            Polyline(dc_,points,count);
+            path(points,count,6,RGB(22,69,82));
+            path(points,count,4,RGB(30,111,112));
+            path(points,count,2,mint);
+            if(p[119]&&high!=119&&m.chart<0){
+                roundBox(px(119)-5,py(119)-5,10,10,5,RGB(31,101,107));
+                roundBox(px(119)-3,py(119)-3,6,6,3,mint);
+            }
         }
         for(int k=0;k<=6;++k)
             text(k==6?Text(tr(L"现在",L"Now")):fmt(L"−%d s",12-2*k),49+k*745/6-(k?28:0),422,57,24,11,soft,0,k?DT_CENTER:DT_LEFT);
         const int pick=m.chart>=0?m.chart:high,x=px(pick),y=py(pick);
+        if(p[pick]){
+            roundBox(x-7,y-7,14,14,7,RGB(95,81,61));
+            roundBox(x-5,y-5,10,10,5,RGB(169,125,68));
+            roundBox(x-3,y-3,6,6,3,amber);
+        }
         if(m.chart>=0){
             for(int iy=306;iy<418;iy+=6)rect(x,iy,1,3,soft);
             int tx=x>615?x-173:x+9;
-            roundBox(tx,305,166,27,5,panel);
+            roundBox(tx,307,166,27,7,dark);
+            roundBox(tx,305,166,27,7,bg);
             Text label=p[pick]?fmt(tr(L"%.1f 秒前    %.2f ms",L"%.1f s ago    %.2f ms"),(119-pick)/10.,p[pick]):tr(L"该时段无帧间隔",L"No frames in this interval");
             text(label,tx,305,166,27,12,ink,1,DT_CENTER);
         }else if(p[high]){
             text(fmt(L"%.2f ms",p[high]),x>690?x-97:x+10,y-18,90,21,12,amber,2,x>690?DT_RIGHT:DT_LEFT);
         }
-        if(p[pick])roundBox(x-3,y-3,7,7,4,amber);
     }
     void hardware(const Model& m){
         if(!visible({0,465,W,235}))return;
@@ -395,7 +491,7 @@ class View {
             text(i==EditStyle?L"\uE771":L"\uE70F",b.x+12,b.y,23,b.h,15,accent,3,DT_CENTER);
             text(i==EditStyle?tr(L"外观与位置",L"Appearance"):tr(L"编辑已选项",L"Edit metrics"),b.x+41,b.y,b.w-45,b.h,13,hot?accent:ink);
         }
-        roundBox(24,517,852,165,10,bg,line);
+        sheet({24,517,852,165},12);
         if(!m.prefs.hasHardware()){
             text(tr(L"硬件监控已关闭",L"Hardware monitoring is off"),44,552,810,36,17,muted,1,DT_CENTER);
             text(tr(L"可以只看帧率。开启硬件监控后，会按已选项目读取传感器。",L"Turn on Hardware to see the sensors you selected alongside frame rates."),44,592,810,32,13,muted,0,DT_CENTER);return;
@@ -446,18 +542,18 @@ class View {
         const auto& p=m.output();
         const bool hardware=p.hasHardware();
         text(hardware?tr(L"可用硬件预览",L"Available sensors"):tr(L"等待可用数据",L"Waiting for data"),48,152,350,34,17,bg,1);
-        text(hardware?tr(L"仅显示已读取的项目",L"Only available readings are shown"):tr(L"勾选和排序已保留",L"Your selection and order are saved"),425,153,426,32,12,soft,0,DT_RIGHT);
+        if(!exportHint(m,153))text(hardware?tr(L"仅显示已读取的项目",L"Only available readings are shown"):tr(L"勾选和排序已保留",L"Your selection and order are saved"),425,153,426,32,12,soft,0,DT_RIGHT);
         rect(48,195,802,1,gridLine);
         if(hardware){
-            int cap=std::min(758*dpi_/p.hudWidth(),153*dpi_/p.hudHeight());
-            if(hud_.render(m,p,std::max(1,std::min(p.style.fontDpi(dpi_),cap)))){
+            if(hud_.render(m,p,p.fitDpi(dpi_,s(758),s(153)))){
                 const auto& layer=hud_.layer();
                 layer.blit(dc_,s(450)-layer.width()/2,s(283)-layer.height()/2);
             }
         }else{
-            text(m.prefs.enabled?tr(L"等待传感器返回读数",L"Waiting for sensor readings"):tr(L"硬件监控已关闭",L"Hardware monitoring is off"),49,237,802,42,17,bg,1,DT_CENTER);
+            waitingGlyph(240);
+            text(m.prefs.enabled?tr(L"等待传感器返回读数",L"Waiting for sensor readings"):tr(L"硬件监控已关闭",L"Hardware monitoring is off"),49,270,802,36,17,bg,1,DT_CENTER);
             text(m.prefs.enabled?tr(L"部分项目需等待两次采样，也可以点击「编辑已选项」查看原因。",L"Some metrics need two samples. Open Edit metrics for details."):
-                tr(L"打开下方「硬件监控」即可查看可用的硬件数据。",L"Turn on Hardware below to view available sensor readings."),49,284,802,27,13,soft,0,DT_CENTER);
+                tr(L"打开下方「硬件监控」即可查看可用的硬件数据。",L"Turn on Hardware below to view available sensor readings."),49,310,802,27,13,soft,0,DT_CENTER);
         }
         rect(48,371,802,1,gridLine);
         text(m.needAccess?tr(L"内置帧率采集权限不足",L"Built-in capture needs more permissions"):m.pid?tr(L"等待游戏帧数据",L"Waiting for game frames"):m.automatic?tr(L"正在等待前台游戏",L"Waiting for a game in the foreground"):tr(L"请手动选择游戏",L"Select a game to begin"),
@@ -465,9 +561,9 @@ class View {
         text(m.status.text(),48,410,802,30,13,soft);
     }
     void drawPanel(const Model& m){
-        rect(0,60,W,H-60,bg);session(m);
+        rect(0,60,W,H-60,canvas);session(m);
         if(visible({24,138,852,322})){
-            roundBox(24,138,852,322,13,dark);
+            gradient({24,138,852,322},16,RGB(13,38,50),RGB(19,29,51));
             if(m.limited&&!m.framesReady())ordinaryPanel(m);
             else{metrics(m);plot(m);}
         }

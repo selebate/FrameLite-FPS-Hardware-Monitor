@@ -211,11 +211,19 @@ internal static class RefreshUI
     }
     private static void Capture(bool editor, bool english=false)
     {
+        if(editor){
+            // Collapse the native selection so documentation captures show
+            // both values the same way, regardless of keyboard focus.
+            IntPtr ignored;
+            Check(SendMessageTimeoutW(Edit(Frame),0x00b1,IntPtr.Zero,IntPtr.Zero,AbortIfHung,2000,out ignored)!=IntPtr.Zero,
+                  "Could not clear the selection");
+        }
         using (var bmp = Render(panel))
         {
             // Inspect the actual native EDITs in the test window's WM_PRINT output.
             bmp.Save(Path.Combine(Build, (english?"en-":"")+(editor ? "refresh-ui.png" : "refresh-home.png")), ImageFormat.Png);
             if(editor){
+                CheckButton(bmp,808,92,60,"Export now");
                 CheckButton(bmp,813,667,56,"Save");
                 CheckButton(bmp,804,403,58,"Restore");
                 CheckButton(bmp,693,667,45,"Cancel");
@@ -282,6 +290,11 @@ internal static class RefreshUI
     {
         CheckLanguage(true);
         Capture(false,true);
+        // Provide valid intervals with Auto CSV off. The manual export
+        // button is enabled in both screenshots without attaching to a game.
+        IntPtr sample;
+        Check(SendMessageTimeoutW(panel,0x8000+17,new IntPtr(11),IntPtr.Zero,AbortIfHung,3000,out sample)!=IntPtr.Zero &&
+              sample.ToInt64()==1,"Could not prepare the manual export example");
         Open(); Fields("375", "1750");
         Capture(true,true);
         Click(550,30); CheckLanguage(false); Fields("375","1750");
@@ -297,6 +310,14 @@ internal static class RefreshUI
         Click(693, 667); Closed();
         Console.WriteLine("Restart, both rendered fields and restore defaults 0/1000 passed.");
         Console.WriteLine("Chinese/English titles, immediate switch, live fields, draft isolation and language persistence passed.");
+        int id=bench.Id;
+        IntPtr result;
+        Check(SendMessageTimeoutW(panel,0x8000+17,new IntPtr(9),IntPtr.Zero,AbortIfHung,3000,out result)!=IntPtr.Zero,
+            "Close with auto CSV disabled timed out");
+        Check(bench.WaitForExit(3000),"Disabled CSV prompted on exit");
+        string reports=Path.Combine(Build,"reports");
+        Check(!Directory.Exists(reports)||Directory.GetFiles(reports,"frames-DisabledTest-*-"+id+".csv").Length==0,
+              "Disabled CSV wrote a file on exit");
     }
     public static int Main()
     {

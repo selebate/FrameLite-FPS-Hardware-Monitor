@@ -49,7 +49,7 @@ struct RateBox {
 };
 struct RefreshPanel {
     enum { DisplayFirst=0, HardwareFirst=6, PresetCount=12, ResetRates=PresetCount,
-           PickSource, Stop, Access, Period60, Period120, Period300, CancelRates, ApplyRates, RateControls };
+           PickSource, Stop, Access, Period60, Period120, Period300, CancelRates, ApplyRates, ExportNow, RateControls };
     static constexpr unsigned rates[PresetCount]={100,250,500,1000,2000,5000,250,500,1000,2000,3000,5000};
     bool open=false;
     int hover=-1,focus=-1,pressed=-1;
@@ -89,6 +89,7 @@ struct RefreshPanel {
     static constexpr RateBox box(int id){
         if(id>=DisplayFirst&&id<PresetCount)return {249+(id%6)*73,456+96*(id/6),66,34};
         switch(id){
+        case ExportNow:  return {741,74,134,36};
         case ResetRates: return {744,388,120,30};
         case CancelRates:return {642,650,102,34};
         case ApplyRates: return {752,650,122,34};

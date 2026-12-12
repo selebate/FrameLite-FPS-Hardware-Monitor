@@ -5,13 +5,19 @@ void drawRates(const Model& m){
     const bool recording=m.pid!=0;
     const bool modified=r.changed(m.prefs.refresh,m.source,m.period);
     constexpr COLORREF dim=RGB(135,150,166),warning=RGB(156,90,12);
-    rect(0,60,W,H-60,bg);
+    rect(0,60,W,H-60,canvas);
     text(tr(L"采集设置",L"Capture"),25,69,165,44,21,ink,1);
+    auto noteExport=m.exportFailed?tr(L"写入失败，记录已保留。",L"Save failed. Your data is still available."):
+        m.exporting?tr(L"正在保存帧记录…",L"Saving frame data…"):
+        m.exportSaved?tr(L"CSV 和 JSON 已保存到 reports 文件夹。",L"CSV and JSON saved to the reports folder."):
+        m.prefs.exportOnEnd?tr(L"监控结束时自动保存到 reports 文件夹。",L"Auto CSV is on. Captures are saved in reports."):
+        tr(L"结束时不自动保存。可在此手动导出。",L"Auto CSV is off. You can export manually here.");
+    text(noteExport,210,73,517,38,12,m.exportFailed?danger:m.exportSaved?accent:muted,0,DT_RIGHT);
 
     auto section=[&](int y,int height,int head,const wchar_t* title,const wchar_t* icon){
-        roundBox(25,y,850,height,10,bg,line);
-        roundBox(26,y+1,848,head-1,9,panel);
-        rect(26,y+head-10,848,10,panel);
+        sheet({25,y,850,height});
+        roundBox(26,y+1,848,head-1,10,RGB(232,245,244));
+        rect(26,y+head-10,848,10,RGB(232,245,244));
         text(icon,43,y,23,head,16,accent,3);
         text(title,69,y,200,head,13,ink,1);
     };
@@ -61,7 +67,7 @@ void drawRates(const Model& m){
         auto b=R::box(i);
         RECT rc=bounds({b.x,b.y,b.w,b.h});
         if(!RectVisible(dc_,&rc))continue;
-        const bool enabled=R::enabled(i,recording);
+        const bool enabled=m.rateEnabled(i);
         const bool hot=enabled&&(r.hover==i||r.focus==i);
         auto fill=[&](COLORREF color,COLORREF border=CLR_INVALID){
             roundBox(b.x,b.y,b.w,b.h,6,color,border);
@@ -75,6 +81,9 @@ void drawRates(const Model& m){
             fill(selected?pale:hot?panel:bg,selected||hot?accent:line);
             unsigned ms=interval?R::rates[i]:unsigned(periods[i-R::Period60])*1000;
             caption(ms<1000?fmt(L"%u ms",ms):fmt(tr(L"%u 秒",L"%u s"),ms/1000),selected||hot?accent:ink,selected?1:0);
+        }else if(i==R::ExportNow){
+            control({b.x,b.y,b.w,b.h},m.exportFailed?tr(L"重试导出",L"Retry export"):
+                    m.exporting?tr(L"导出中…",L"Saving…"):tr(L"立即导出",L"Export now"),hot,enabled,false,accent);
         }else if(i==R::PickSource){
             fill(!enabled?panel:hot?pale:bg,hot?accent:line);
             text(sourceLabel(r.source),b.x+12,b.y,b.w-48,b.h,13,enabled?ink:dim);

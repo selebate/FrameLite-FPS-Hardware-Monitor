@@ -145,5 +145,12 @@ public:
         BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
         if(dc_)AlphaBlend(dst,x,y,width_,height_,dc_,0,0,width_,height_,blend);
     }
+    // A wide row can be inspected without rasterizing a second set of glyphs.
+    void preview(HDC dst,RECT target,int from=0,int span=0)const{
+        if(!dc_)return;
+        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        AlphaBlend(dst,target.left,target.top,target.right-target.left,target.bottom-target.top,
+                   dc_,from,0,span?span:width_,height_,blend);
+    }
 };
 } // namespace fl

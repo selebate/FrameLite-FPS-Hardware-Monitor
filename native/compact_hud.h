@@ -8,11 +8,13 @@ class CompactHud {
     // another measurement of captions, units and the reserved numeric field.
     struct CellLayout {
         int width=0,trim=0,caption=0,gap=0,unit=0,space=0;
+        bool strip=false;
     };
     CellLayout cells_[FrameCount+SensorCount]{};
     int dpi_=0;
     bool englishLabels_=false;
     HudLayer surface_;
+    std::optional<SensorPrefs> stripSample_;
     static constexpr COLORREF digit=RGB(245,249,252);
     void release(){
         for(auto& face:fonts_)for(auto& f:face)if(f){DeleteObject(f);f=nullptr;}
@@ -29,7 +31,7 @@ class CompactHud {
     SIZE measure(HDC dc,std::wstring_view s,Face face,int size) {
         size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
         auto& f=fonts_[face][size];
-        if(!f)f=CreateFontW(-px(size),0,0,0,face==Number?FW_SEMIBOLD:FW_NORMAL,
+        if(!f)f=CreateFontW(-std::max(1,px(size)),0,0,0,face==Number?FW_SEMIBOLD:FW_NORMAL,
             FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY,DEFAULT_PITCH,face==Number||englishLabels_?L"Segoe UI":L"Microsoft YaHei UI");
         SelectObject(dc,f);
@@ -55,7 +57,7 @@ class CompactHud {
         }
     }
     void cell(HDC dc,int slot,std::wstring_view title,std::wstring_view number,int x,int y,
-              int width,int height,int inset){
+              int width,int height,int inset,bool strip=false){
         int left=px(x+inset),top=px(y),right=px(x+width-inset),h=px(y+height)-top;
         const bool valid=number!=L"—",frame=slot<FrameCount;
         std::wstring_view unit;
@@ -69,23 +71,31 @@ class CompactHud {
             if(valid&&number.size()>=unit.size())number.remove_suffix(unit.size());
         }
         auto& field=cells_[slot];
-        if(field.width!=right-left){
+        if(field.width!=right-left||field.strip!=strip){
+            field.strip=strip;
             field.width=right-left;
             field.unit=unit.empty()?0:int(measure(dc,unit,Label,10).cx);
-            field.space=unit.empty()?0:std::max(2,px(3));
-            // GDI Segoe UI uses tabular digits. Budget four FPS digits and
-            // extra places for times and MHz. Only outliers shrink to fit.
+            field.space=unit.empty()?0:std::max(2,px(strip?2:3));
+            // Match the fixed numeric budget to the metric, never to the
+            // current sample. Short strip labels stay beside their numbers.
             auto sample=L"888.8";
-            if(frame&&slot<FpsAverage)sample=L"8888";
-            else if(frame&&slot>=FrameMs)sample=L"888.88";
-            else if(unit==L"MHz")sample=L"88888";
+            if(frame&&slot<FpsAverage)sample=strip?L"888":L"8888";
+            else if(frame&&slot>=FrameMs)sample=strip?L"88.88":L"888.88";
+            else if(unit==L"MHz")sample=strip&&slot!=FrameCount+int(VramFreq)?L"8888":L"88888";
+            else if(strip&&(slot==FrameCount+int(GpuLoad)||slot==FrameCount+int(GpuTemp)||
+                            slot==FrameCount+int(FanSpeed)))sample=L"888";
+            else if(strip&&(slot==FrameCount+int(CpuTemp)||slot==FrameCount+int(CpuLoad)||
+                            slot==FrameCount+int(RamLoad)||unit==L"GiB"))sample=L"88.8";
             const int reserve=measure(dc,sample,Number,13).cx;
             const int caption=measure(dc,title,Label,11).cx;
             const int minimum=std::min(caption,int(measure(dc,title,Label,9).cx));
             const int room=field.width-field.unit-field.space-reserve;
-            field.gap=std::clamp(room-caption,px(3),px(frame?10:7));
-            field.caption=std::clamp(room-field.gap,minimum,caption);
-            field.trim=frame?std::max(0,(room-field.gap-field.caption)/2):0;
+            const int idealGap=std::clamp(room-caption,px(3),px(strip?6:frame?10:7));
+            field.caption=std::clamp(room-idealGap,minimum,caption);
+            field.trim=frame||strip?std::max(0,(room-idealGap-field.caption)/2):0;
+            // A fourth FPS digit or an estimate prefix may use spare space
+            // before the right-aligned number without moving the caption.
+            field.gap=strip?px(3):idealGap;
         }
         left+=field.trim;right-=field.trim;
         draw(dc,title,Label,11,HudLayer::labelMask,left,top,field.caption,h);
@@ -141,10 +151,20 @@ public:
         return palette[f];
     }
     const HudLayer& layer()const{return surface_;}
-    void releaseSurface(){surface_.release();}
-    void plate(HDC dc,RECT area,const HudStyle& style,int dpi){surface_.previewPlate(dc,area,style,dpi);}
+    void releaseSurface(){stripSample_.reset();surface_.release();}
+    void plate(HDC dc,RECT area,const HudStyle& style,int dpi){
+        stripSample_.reset();surface_.previewPlate(dc,area,style,dpi);
+    }
     bool render(const Model& m,const SensorPrefs& p,int dpi,bool example=false){
         if(!p.hasOverlay())return false;
+        if(example&&p.singleRow&&stripSample_&&dpi==dpi_&&englishLabels_==english()){
+            const auto& old=*stripSample_;
+            if(old.order==p.order&&old.frames==p.frames&&old.enabled==p.enabled&&old.spacing==p.spacing&&
+               old.style.value==p.style.value&&old.style.label==p.style.label&&
+               old.style.background==p.style.background&&old.style.transparency==p.style.transparency)
+                return true;
+        }
+        stripSample_.reset();
         if(dpi_!=dpi||englishLabels_!=english()){release();dpi_=dpi;englishLabels_=english();}
         const auto& g=p.geometry();
         const int w=p.hudWidth(),pad=g.pad,inner=w-2*pad;
@@ -156,20 +176,52 @@ public:
         const COLORREF rule=RGB(0,0,weight*43/100);
         const COLORREF hairline=RGB(0,0,weight*28/100);
         int y=pad;
-        if(!p.frames.empty()){
+        auto frameValue=[&](FrameId id){
+            constexpr const wchar_t* examples[]={L"248",L"164",L"132",L"239",L"4.03",L"24.80"};
+            return example?Text(examples[id]):metric(m.r,id,m.pid!=0);
+        };
+        if(p.singleRow){
+            const int h=g.frameStep;
+            p.stripLayout([&](int slot,int x,int width,bool device){
+                if(device){
+                    int start=x-g.device-g.inset;
+                    if(start!=pad)fill(dc,start,y+2,1,h-4,RGB(0,0,weight*68/100));
+                    int left=start+g.inset;
+                    auto caption=deviceLabel(SensorId(slot-FrameCount));
+                    auto size=measure(dc,caption,Number,11);
+                    int top=px(y+2),bottom=px(y+h-2),l=px(left),r=px(x);
+                    // Device names use the user's label color on a subtle chip.
+                    if(weight){
+                        SelectObject(dc,GetStockObject(NULL_PEN));
+                        SelectObject(dc,GetStockObject(DC_BRUSH));
+                        SetDCBrushColor(dc,RGB(0,0,weight*32/100));
+                        RoundRect(dc,l,top,r,bottom,px(8),px(8));
+                    }
+                    int offset=std::max(0,(r-l-int(size.cx))/2);
+                    draw(dc,caption,Number,11,HudLayer::labelMask,l+offset,top,r-l-offset,bottom-top);
+                }else if(x!=pad)fill(dc,x,y+5,1,h-10,slot<FrameCount?rule:hairline);
+                if(slot<FrameCount){
+                    auto id=FrameId(slot);
+                    cell(dc,slot,label(id),frameValue(id),x,y,width,h,g.inset-1,true);
+                }else{
+                    auto id=SensorId(slot-FrameCount);
+                    auto shown=example?demo(id):value(m.samples.data[id],id);
+                    cell(dc,slot,rowLabel(id),shown,x,y,width,h,g.inset-1,true);
+                }
+            });
+        }else if(!p.frames.empty()){
             int cols=p.frameCols();
             for(int i=0;i<int(p.frames.size());++i){
                 auto id=p.frames[i];
                 int j=i%cols,x=pad+j*inner/cols;
-                constexpr const wchar_t* examples[]={L"248",L"164",L"132",L"239",L"4.03",L"24.80"};
-                auto v=example?Text(examples[id]):metric(m.r,id,m.pid!=0);
+                auto v=frameValue(id);
                 int top=y+i/cols*g.frameStep;
                 if(j)fill(dc,x,top+5,1,g.frameStep-10,rule);
                 cell(dc,id,label(id),v,x,top,(j+1)*inner/cols-j*inner/cols,g.frameStep,g.inset);
             }
             y+=p.frameRows()*g.frameStep;
         }
-        if(p.hasHardware()){
+        if(!p.singleRow&&p.hasHardware()){
             const DeviceRows layout(p.order,p.columns);
             const int span=inner-g.device,cols=layout.columns;
             for(int row=0;row<layout.rows;++row){
@@ -198,6 +250,7 @@ public:
         }
         RestoreDC(dc,saved);
         surface_.finish(p.style);
+        if(example&&p.singleRow)stripSample_=p;
         return true;
     }
     void paint(HDC dc,const Model& m,int dpi){
