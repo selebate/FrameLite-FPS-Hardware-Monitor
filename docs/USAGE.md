@@ -6,7 +6,7 @@
 
 首次启动时，Windows 显示语言为中文就使用简体中文，其余使用英语。点窗口顶部的 **English** 切换到英语，点 **简体中文** 切回中文。主窗口和游戏内浮窗立即更新，正在进行的采集会继续。语言选择随其他设置保存在 `FrameLite.ini` 中。
 
-两种语言都能用中英文搜索指标，例如「显存温度」或 `VRAM`。切换语言后，已选项目和顺序保持不变。若顶部没有语言按钮，请先导出记录并退出旧版，再打开[双语版](https://github.com/selebate/FrameLite/releases/tag/v0.1.0-preview.2)。
+两种语言都能用中英文搜索指标，例如「显存温度」或 `VRAM`。切换语言后，已选项目和顺序保持不变。若顶部没有语言按钮，请先导出记录并退出旧版，再打开[双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2)。
 
 ## 启动与权限
 

@@ -4,7 +4,7 @@
 
 在游戏内查看 FPS、1% Low、0.1% Low、帧时间和硬件读数。FrameLite 使用原生 C++，支持 Windows x64、前台游戏自动识别、可点穿的浮窗和逐帧 CSV 导出。
 
-**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 发行说明](https://github.com/selebate/FrameLite/releases/tag/v0.1.0-preview.2) · [SHA-256 校验值](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
+**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
 
 完整解压运行包，双击 `FrameLite.exe`。窗口顶部可随时切换简体中文和英语。升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
 

@@ -4,7 +4,7 @@
 
 See live FPS, 1% Low, 0.1% Low, frame times and hardware readings while you play. FrameLite is a native C++ app for Windows x64. It detects the foreground game, draws a click-through overlay and exports frame times to CSV.
 
-**[Download for Windows x64](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 release notes](https://github.com/selebate/FrameLite/releases/tag/v0.1.0-preview.2) · [SHA-256 checksums](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
+**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)** · [v0.1.0-preview.2 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-source.zip)
 
 Extract the full package and open `FrameLite.exe`. Choose **English** or **简体中文** at the top of the window to switch the app and overlay while capture continues. To upgrade, export any recordings you want to keep and exit the old version. Copy your existing `FrameLite.ini` next to the new executable to keep your settings.
 

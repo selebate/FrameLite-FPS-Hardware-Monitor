@@ -2,7 +2,7 @@
 
 [项目说明](README.md) · [使用手册](docs/USAGE.md) · [Build instructions in English](README.en.md#build-from-source)
 
-如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
+如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.2/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
 
 ## 编译环境
 

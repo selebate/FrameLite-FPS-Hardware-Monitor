@@ -8,7 +8,7 @@ On first launch, FrameLite checks the Windows display language. Chinese systems 
 
 Select **English** or **简体中文** at the top of the window to switch the app and in-game overlay immediately. Changing languages keeps the current recording, selected metrics and display order. FrameLite saves your choice in `FrameLite.ini` beside the executable.
 
-You can search in either language. For instance, enter `VRAM` or `显存温度` to find GPU memory temperature. If the language button is missing, export your recordings and exit the old version before opening the [bilingual release](https://github.com/selebate/FrameLite/releases/tag/v0.1.0-preview.2).
+You can search in either language. For instance, enter `VRAM` or `显存温度` to find GPU memory temperature. If the language button is missing, export your recordings and exit the old version before opening the [bilingual release](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.2).
 
 ## Startup and permissions
 
