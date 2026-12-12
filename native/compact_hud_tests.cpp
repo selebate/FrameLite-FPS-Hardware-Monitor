@@ -1,0 +1,373 @@
+#include "view.h"
+#include <cstdio>
+#include <cstdlib>
+
+using namespace fl;
+
+static void require(bool ok,const char* reason){
+    if(!ok){std::fprintf(stderr,"HUD failed: %s\n",reason);std::exit(1);}
+}
+
+static void checkSpacing(){
+    // Capture the agreed geometry separately from the renderer so a change to
+    // both the measuring and drawing paths cannot hide a regression.
+    constexpr int sizes[3][8]={
+        {4,36,108,94,22,19,5,6},
+        {6,40,118,98,24,22,7,8},
+        {8,44,132,108,26,25,9,10}
+    };
+    SensorPrefs p;
+    require(p.spacing==1,"default spacing is standard");
+    for(int level=0;level<3;++level){
+        p.spacing=level;
+        const auto& g=p.geometry();
+        const auto& s=sizes[level];
+        require(g.pad==s[0]&&g.device==s[1]&&g.cell==s[2]&&g.framePitch==s[3]&&
+                g.frameStep==s[4]&&g.rowStep==s[5]&&g.gap==s[6]&&g.inset==s[7],"spacing metrics");
+        p.enabled=false;p.frames.clear();
+        require(p.hudWidth()==0&&p.hudHeight()==0&&p.frameHeight()==0,"empty HUD has no padding");
+        for(int i=0;i<FrameCount;++i){
+            p.frames.push_back(FrameId(i));
+            int cols=i<4?i+1:3;
+            int pitch=s[3]+(i>=FrameMs?12:0);
+            require(p.hudWidth()==2*s[0]+cols*pitch,"frame-only width including time units");
+            require(p.frameHeight()==2*s[0]+(i<4?1:2)*s[4]&&p.hudHeight()==p.frameHeight(),
+                    "only occupied frame rows and padding");
+        }
+        p.frames={LongestMs};
+        require(p.hudWidth()==2*s[0]+s[3]+12,"longest frame alone needs room for milliseconds");
+        p.frames={FpsNow,Fps1,Fps01};p.enabled=true;
+        p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,CpuVolts};
+        constexpr int widths[]={368,406,456},heights[]={116,138,160};
+        require(p.hudWidth()==widths[level]&&p.hudHeight()==heights[level],"two-device layout at each spacing");
+    }
+}
+
+// Build an independent reference by taking devices in order of first encounter.
+// Walk the original selection for each one, preserving even nonsequential cores.
+static void checkLayout(const SensorPrefs& p){
+    const auto original=p.order;
+    DeviceRows rows(p.order,p.columns);
+    const int n=int(original.size());
+    require(rows.rows>=1&&rows.rows<=n&&rows.rows<=SensorCount,"row count in bounds");
+    require(rows.begin[0]==0&&rows.begin[rows.rows]==n&&rows.count()==n,"row bounds cover the selected range");
+    auto category=[](SensorId id){return id>=GpuLoad?2:id>=RamUsed?1:0;};
+    bool visited[3]{};
+    int expectedRows=0,widest=0,next=0,groups=0;
+    for(auto first:original){
+        int device=category(first);
+        if(visited[device])continue;
+        visited[device]=true;++groups;
+        int count=0,start=next;
+        for(auto id:original){
+            if(category(id)!=device)continue;
+            if(count%p.columns==0){
+                require(expectedRows<rows.rows&&rows.begin[expectedRows]==next,"new device or wrapped row starts in its own slot");
+                ++expectedRows;
+            }
+            require(next<n&&rows.items[next]==id,"stable device and intra-device order, no losses or duplicates");
+            require(rows.rowOf[next]==expectedRows-1,"row lookup matches grouped item");
+            require(rows.find(id)==next,"selection maps to its grouped index");
+            ++count;++next;
+        }
+        for(int i=start;i<next;++i)
+            require(rows.groupBegin(i)==start&&rows.groupEnd(i)==next,"device bounds span every wrapped row");
+        widest=std::max(widest,count);
+    }
+    require(next==n&&rows.rows==expectedRows&&rows.groups==groups&&original==p.order,
+            "group count is stable and grouping does not rewrite the selection");
+    const int columns=std::min(widest,p.columns);
+    require(rows.columns==columns,"column count follows the widest device");
+    for(int r=0;r<rows.rows;++r){
+        int begin=rows.begin[r],end=rows.begin[r+1];
+        require(0<=begin&&begin<end&&end<=n&&end-begin<=columns,"valid partial row boundaries");
+        for(int i=begin+1;i<end;++i)
+            require(category(rows.items[i])==category(rows.items[begin]),"a row never mixes devices");
+    }
+    const auto& g=p.geometry();
+    auto frameOnly=p;frameOnly.enabled=false;
+    require(p.hudWidth()==std::max(frameOnly.hudWidth(),2*g.pad+g.device+g.cell*columns),
+            "device gutter and populated columns");
+    int frames=p.frames.empty()?0:p.frames.size()>4?2:1;
+    int gaps=groups-1+(frames>0);
+    require(p.hudHeight()==2*g.pad+frames*g.frameStep+g.rowStep*expectedRows+g.gap*gaps,
+            "one gap per group boundary including hardware below frame data");
+}
+
+static void checkFrameRendering(){
+    Model m;
+    auto& p=m.prefs;
+    p=SensorPrefs::decode("[Frames]\nMetrics=fps,low1,low01\nShowNote=1\n[Capture]\nMode=3\n");
+    m.r.game={248,248,164,132,4.03};
+    m.r.count=28763;m.r.stale=false;
+    m.r.worstMs=1537.25;m.r.average=232.6;
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    CompactHud brush;
+    for(int spacing=0;spacing<3;++spacing)for(int dpi:{96,120,144,168,192}){
+        p.spacing=spacing;
+        p.frames={FpsNow,Fps1,Fps01};
+        require(brush.render(m,p,dpi,false),"real frame strip");
+        const auto& layer=brush.layer();
+        std::vector<DWORD> live(layer.pixels(),layer.pixels()+layer.width()*layer.height());
+        require(brush.render(m,p,dpi,true),"frame strip sample");
+        require(live.size()==size_t(layer.width())*layer.height()&&
+                std::equal(live.begin(),live.end(),layer.pixels()),
+                "same three readings have identical live and preview pixels");
+        p.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
+        require(brush.render(m,p,dpi),"full six-metric strip");
+        const auto& g=p.geometry();
+        auto px=[&](int v){return MulDiv(v,dpi,96);};
+        for(int i=0;i<6;++i){
+            int x0=g.pad+(g.framePitch+12)*(i%3),y0=g.pad+g.frameStep*(i/3);
+            int left=px(x0),right=px(x0+g.framePitch+12);
+            int top=px(y0),bottom=px(y0+g.frameStep);
+            require(right<=layer.width()&&bottom<=layer.height(),"two-row frame bounds");
+            int labelEnd=-1,digitBegin=right,digitEnd=-1,unitBegin=right;
+            for(int x=left;x<right;++x)for(int y=top;y<bottom;++y){
+                auto pixel=layer.pixels()[y*layer.width()+x];
+                if(pixel&0xff0000u){
+                    digitBegin=std::min(digitBegin,x);
+                    digitEnd=std::max(digitEnd,x);
+                }
+                if(pixel&0xff00u){
+                    if(digitBegin==right)labelEnd=x;
+                    else unitBegin=std::min(unitBegin,x);
+                }
+            }
+            require(labelEnd>=left&&digitEnd>=digitBegin&&digitBegin-labelEnd>=2,
+                    "frame label and reading are separated");
+            if(i>=4)require(unitBegin<right&&unitBegin-digitEnd>=2,"frame time and millisecond unit are separated");
+        }
+    }
+}
+
+static void checkGroupedRendering(){
+    Model m;
+    auto& p=m.prefs;
+    p.enabled=true;p.frames.clear();
+    p.order={EffectiveLast,VramTemp,RamHot,CpuFreq,VramFreq,RamFree,CoreLast,GpuVolts,RamUsed,
+             CpuEff,VramUsed,Dimm4,CpuPeak};
+    for(auto id:p.order)m.samples.data[id]={5325,Origin::Pawn};
+    m.samples.data[CpuFreq].source=Origin::WindowsEstimate;
+    m.samples.data[VramFreq]={14001,Origin::NVML};
+    m.samples.data[VramTemp]={68.5,Origin::NvApi};
+    m.samples.data[GpuVolts]={0.960,Origin::NvApi};
+    m.samples.data[VramUsed]={14.6,Origin::NVML};
+    m.samples.data[RamFree]={118.2,Origin::Windows};
+    m.samples.data[RamUsed]={137.8,Origin::Windows};
+    m.samples.data[RamHot]={103.8,Origin::Pawn};
+    m.samples.data[Dimm4]={13.5,Origin::Pawn};
+    // Isolate digit coverage from labels, separators and shadows. Suppressing
+    // just one reading must clear only its grouped slot, never its neighbour.
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    CompactHud brush;
+    for(int spacing=0;spacing<3;++spacing)for(int cols:{2,3,4}){
+        p.spacing=spacing;p.columns=cols;
+        const auto& g=p.geometry();
+        checkLayout(p);
+        DeviceRows rows(p.order,cols);
+        for(int dpi:{96,120,144,168,192}){
+            auto px=[&](int logical){return MulDiv(logical,dpi,96);};
+            for(int missing=-1;missing<int(p.order.size());++missing){
+                auto saved=m.samples;
+                if(missing>=0)m.samples.data[rows.items[missing]]={};
+                require(brush.render(m,p,dpi),"long labels and interleaved selection render");
+                m.samples=saved;
+                const auto& dib=brush.layer();
+                require(dib.width()==px(p.hudWidth())&&dib.height()==px(p.hudHeight()),"rendered dimensions match bounds");
+                int y0=g.pad;
+                for(int r=0;r<rows.rows;++r){
+                    if(r&&rows.groupBegin(rows.begin[r])==rows.begin[r])y0+=g.gap;
+                    int top=px(y0),bottom=px(y0+g.rowStep);
+                    y0+=g.rowStep;
+                    for(int col=0;col<rows.columns;++col){
+                        int left=px(g.pad+g.device+g.cell*col),right=px(g.pad+g.device+g.cell*(col+1));
+                        require(left>=0&&right<=dib.width()&&top>=0&&bottom<=dib.height(),"cell within surface");
+                        bool label=false,digits=false;
+                        int leftDigit=right,rightDigit=left;
+                        for(int y=top;y<bottom;++y)for(int x=left;x<right;++x){
+                            DWORD pixel=dib.pixels()[y*dib.width()+x];
+                            if(pixel&0xffff00u)
+                                require(x>=left+px(g.inset)-1&&x<right-px(g.inset)+1,
+                                        "labels, values and units stay outside column gutters");
+                            if(x<left+(right-left)/2&&(pixel&0xff00u))label=true;
+                            if(pixel&0xff0000u){
+                                digits=true;
+                                leftDigit=std::min(leftDigit,x);rightDigit=std::max(rightDigit,x);
+                            }
+                        }
+                        int i=rows.begin[r]+col;
+                        bool occupied=i<rows.begin[r+1];
+                        require(!occupied||label,"each occupied slot retains its label");
+                        require(digits==(occupied&&i!=missing),"digits stay inside their grouped slot, including partial rows");
+                        if(digits){
+                            int labelEnd=left-1,unitStart=right;
+                            for(int y=top;y<bottom;++y)for(int x=left;x<right;++x){
+                                if(!(dib.pixels()[y*dib.width()+x]&0xff00u))continue;
+                                if(x<leftDigit)labelEnd=std::max(labelEnd,x);
+                                if(x>rightDigit)unitStart=std::min(unitStart,x);
+                            }
+                            require(labelEnd>=left&&unitStart<right,"labels and units present beside long numbers");
+                            require(leftDigit-labelEnd>=2&&unitStart-rightDigit>=2,"legible label and unit spacing");
+                        }
+                    }
+                }
+                require(y0+g.pad==p.hudHeight(),"every device row and gap accounted for");
+            }
+        }
+    }
+}
+
+// Off-screen DIB only. No real window, game, driver, config file or elevation.
+int main(){
+    checkSpacing();
+    Model m;
+    auto& p=m.prefs;
+    p.frames={FpsNow,Fps1,Fps01};
+    p.order={GpuLoad,GpuTemp,GpuWatts,VramUsed,CpuLoad,RamUsed,CpuFreq,GpuFreq,FanSpeed,CpuWatts};
+    p.enabled=true;
+    p.columns=3;
+    checkLayout(p);
+    require(p.hudWidth()==406&&p.hudHeight()==145,"three metrics, ten sensors across three devices");
+    p.spacing=0;
+    require(p.hudWidth()*p.hudHeight()*100<=572*184*45,"compact layout stays below 45 percent of legacy area");
+    p.spacing=1;
+    p.enabled=false;
+    require(p.hudWidth()==306&&p.hudHeight()==36,"one-line frame strip");
+    p.frames.clear();
+    require(!p.hasOverlay()&&!p.hudWidth()&&!p.hudHeight(),"nothing visible");
+    p.enabled=true;
+    p.order.clear();
+    DeviceRows empty(p.order,p.columns);
+    require(!empty.rows&&!empty.columns&&!empty.count()&&empty.find(CpuLoad)==-1,"empty hardware row map");
+    p.order={RamUsed,GpuTemp,CpuLoad};
+    checkLayout(p);
+    require(p.hudWidth()==170&&p.hudHeight()==92,"one reading per device takes three single-column rows");
+    p.frames={FpsNow,Fps1,Fps01};
+    checkLayout(p);
+    require(p.hudWidth()==306&&p.hudHeight()==123,"frame strip wider than single-column hardware");
+    p.frames.clear();
+    for(int spacing=0;spacing<3;++spacing)for(int cols=2;cols<=4;++cols){
+        p.spacing=spacing;p.columns=cols;
+        for(int start:{int(GpuLoad),int(RamUsed),int(CpuLoad)}){
+            p.order.clear();
+            for(int i=0;i<SensorCount;++i){
+                // Stride 17 is coprime to the 60 published sensor IDs.
+                p.order.push_back(SensorId((start+17*i)%SensorCount));
+                checkLayout(p);
+            }
+            require(p.mask()==allSensors,"interleaved test covers every sensor");
+        }
+    }
+    checkFrameRendering();
+    checkGroupedRendering();
+    p.spacing=1;
+    p.frames={Fps1,FpsNow,Fps01,FpsAverage,FrameMs,LongestMs};
+    require(p.frameCols()==3&&p.frameHeight()==60,"all frame metrics use two lines");
+    m.r.game={248,248,164,132,4.03};
+    m.r.count=28763;
+    m.r.worstMs=24.8;
+    m.r.average=239.7;
+    m.r.stale=false;
+    for(auto& sensor:m.samples.data)sensor={5325,Origin::Pawn};
+    m.samples.data[CpuFreq].source=Origin::WindowsEstimate;
+    m.samples.data[VramTemp]={68.5,Origin::NvApi};
+    m.samples.data[Dimm4]={};
+    require(CompactHud::value(m.samples.data[CpuFreq],CpuFreq)==L"≈5325MHz","estimated frequency");
+    require(CompactHud::value(m.samples.data[VramTemp],VramTemp)==L"68.5°C","compact units");
+    require(CompactHud::value(m.samples.data[Dimm4],Dimm4)==L"—","missing values stay unavailable");
+    {
+        Model sample;
+        sample.prefs.frames={FpsNow,Fps1,Fps01};
+        sample.prefs.enabled=true;sample.prefs.order={CpuFreq,CoreFirst,CoreLast};
+        sample.r.count=248;sample.r.game={248,248,248,248,4.03};
+        for(auto id:sample.prefs.order)sample.samples.data[id]={248,Origin::Pawn};
+        auto& theme=sample.prefs.style;
+        theme.value=RGB(249,218,115);theme.label=RGB(132,196,241);
+        CompactHud brush;
+        for(int fade:{0,26,50,100}){
+            theme.transparency=fade;
+            require(brush.render(sample,sample.prefs,144),"per-pixel HUD");
+            auto& dib=brush.layer();
+            auto bits=dib.pixels();
+            auto w=dib.width(),h=dib.height();
+            require((bits[0]>>24)==0,"rounded corner");
+            require((bits[w+35]>>24)==DWORD(MulDiv(100-fade,255,100)),"plate alpha independent of text");
+            int numbers=0,labels=0,blank=0;
+            int top[2]={h,h},bottom[2]={0,0};
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                DWORD pixel=bits[y*w+x],a=pixel>>24;
+                require((pixel&255)<=a&&((pixel>>8)&255)<=a&&((pixel>>16)&255)<=a,"premultiplied alpha");
+                if(!pixel)++blank;
+                if(pixel==0xfff9da73u){
+                    ++numbers;
+                    int row=y<MulDiv(sample.prefs.frameHeight(),144,96)?0:1;
+                    top[row]=std::min(top[row],y);bottom[row]=std::max(bottom[row],y);
+                }
+                if(pixel==0xff84c4f1u)++labels;
+            }
+            require(numbers>30&&labels>30,"value and label colors stay opaque");
+            require(bottom[0]-top[0]>5&&bottom[0]-top[0]==bottom[1]-top[1],"FPS and sensor numerals have matching glyph heights");
+            if(fade==100)require(blank>w*h/2,"fully transparent background");
+        }
+        theme.value=RGB(0,0,0);theme.label=RGB(255,255,255);
+        require(brush.render(sample,sample.prefs,144),"black foreground");
+        auto& layer=brush.layer();
+        auto begin=layer.pixels(),end=begin+layer.width()*layer.height();
+        require(std::count(begin,end,0xff000000u)>30&&std::count(begin,end,0xffffffffu)>30,"black is not a transparency key");
+        for(int sz:{10,13,18,24}){
+            theme.size=sz;
+            for(int dpi:{96,120,144,168,192}){
+                auto d=theme.fontDpi(dpi);
+                require(brush.render(sample,sample.prefs,d)&&layer.width()==MulDiv(406,d,96),"styled DPI layout");
+            }
+        }
+    }
+    HDC dc=CreateCompatibleDC(nullptr);
+    require(dc!=nullptr,"create DC");
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=1280;
+    info.bmiHeader.biHeight=-1800;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    void* bits=nullptr;
+    auto bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    require(bmp&&bits,"create DIB");
+    auto original=SelectObject(dc,bmp);
+    const auto font=GetCurrentObject(dc,OBJ_FONT);
+    const auto initial=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    {
+        CompactHud hud;
+        for(int spacing=0;spacing<3;++spacing)for(int dpi:{96,120,144,168,192}){
+            p.spacing=spacing;
+            const auto& g=p.geometry();
+            for(int cols=2;cols<=4;++cols){
+                p.columns=cols;
+                const int w=MulDiv(p.hudWidth(),dpi,96),h=MulDiv(p.hudHeight(),dpi,96);
+                require(w<info.bmiHeader.biWidth&&h<-info.bmiHeader.biHeight,"test surface bounds");
+                PatBlt(dc,0,0,w+1,h+1,WHITENESS);
+                hud.paint(dc,m,dpi);
+                auto bg=GetPixel(dc,0,0);
+                require(bg!=CLR_INVALID&&bg!=RGB(255,255,255)&&GetPixel(dc,w-1,h-1)==bg,"whole surface painted");
+                require(GetPixel(dc,w,h-1)==RGB(255,255,255)&&GetPixel(dc,w-1,h)==RGB(255,255,255),"no overflow");
+                int top=MulDiv(g.pad+2*g.frameStep+g.gap,dpi,96);
+                const auto sensorEdge=GetPixel(dc,w-1,top);
+                PatBlt(dc,0,0,w,h,WHITENESS);
+                IntersectClipRect(dc,0,top,w,h);
+                hud.paint(dc,m,dpi);
+                SelectClipRgn(dc,nullptr);
+                require(GetPixel(dc,w-1,top-1)==RGB(255,255,255)&&GetPixel(dc,w-1,top)==sensorEdge&&sensorEdge!=RGB(255,255,255),"sensor repaint respects clip");
+                require(GetCurrentObject(dc,OBJ_FONT)==font,"font selection restored");
+            }
+        }
+        DWORD warm=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+        for(int i=0;i<50;++i)hud.paint(dc,m,192);
+        require(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)==warm,"steady-state GDI object reuse");
+    }
+    require(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)==initial,"GDI fonts released");
+    SelectObject(dc,original);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    std::puts("HUD: 3 spacing levels, stable device rows, 1-60 sensors, 2-4 columns, long labels, isolated missing values, 5 DPI levels, alpha, glyph heights, clipped repaints and GDI reuse passed.");
+}

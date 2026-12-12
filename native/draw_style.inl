@@ -1,0 +1,127 @@
+void editorTitle(const SensorEditor& e){
+    using C=HudControls;
+    text(L"悬浮窗",24,68,124,45,21,ink,1);
+    roundBox(161,72,271,40,9,panel);
+    for(int i=0;i<2;++i){
+        auto b=C::box(i);
+        bool chosen=bool(i)==e.styling;
+        bool hot=e.styling?e.appearance.hover==i:e.hover==SensorEditor::Items+i;
+        if(chosen||hot)roundBox(b.x,b.y,b.w,b.h,7,chosen?bg:pale,chosen?line:CLR_INVALID);
+        text(i?L"外观与位置":L"显示项目",b.x,b.y,b.w,b.h,13,chosen||hot?accent:muted,chosen?1:0,DT_CENTER);
+    }
+}
+void drawStyle(const Model& m){
+    using C=HudControls;
+    auto& e=m.editor;auto& ui=e.appearance;
+    auto& p=e.draft;auto& style=p.style;
+    auto hot=[&](int i){return ui.hover==i||ui.focus==i||ui.pressed==i;};
+    auto slider=[&](int id){
+        auto b=C::box(id);int x=b.x+10,y=b.y+15,knob=C::knob(style,id);
+        int end=x+b.w-20;
+        roundBox(x,y-2,end-x,4,2,line);
+        if(knob>x)roundBox(x,y-2,knob-x,4,2,accent);
+        if(hot(id))roundBox(knob-10,y-10,20,20,10,pale);
+        roundBox(knob-7,y-7,14,14,7,accent);
+        roundBox(knob-5,y-5,10,10,5,bg);
+    };
+    rect(0,60,W,H-60,bg);
+    editorTitle(e);
+    control(C::box(C::DefaultStyle),L"恢复默认外观",hot(C::DefaultStyle));
+    text(L"硬件监控",752,78,80,34,13,hot(C::Hardware)?accent:ink);
+    toggle(832,86,p.enabled);
+    text(L"拖动定位",25,124,94,28,15,ink,1);
+    bool scaled=C::previewDpi(p)<style.fontDpi(96);
+    text(scaled?L"示例 · 已缩放":L"示例数据",106,124,132,28,12,muted);
+    text(L"间距",290,124,48,28,13,muted,0,DT_RIGHT);
+    roundBox(345,120,193,37,8,panel);
+    for(int i=C::Compact;i<=C::Relaxed;++i){
+        constexpr const wchar_t* labels[]={L"紧凑",L"标准",L"宽松"};
+        auto b=C::box(i);
+        bool selected=i-C::Compact==p.spacing;
+        if(hot(i)||selected)roundBox(b.x,b.y,b.w,b.h,6,selected?bg:pale,selected?line:CLR_INVALID);
+        text(labels[i-C::Compact],b.x,b.y,b.w,b.h,12,selected||hot(i)?accent:muted,selected?1:0,DT_CENTER);
+    }
+    if(visible(C::scene)){
+        scenery(true);
+        if(p.hasOverlay()){
+            int dpi=C::previewDpi(p,dpi_);
+            if(hud_.render(m,p,dpi,true)){
+                auto& layer=hud_.layer();
+                auto position=style.place(bounds(C::scene),layer.width(),layer.height(),dpi_);
+                layer.blit(dc_,position.x,position.y);
+            }
+        }else{
+            roundBox(86,258,386,73,9,dark);
+            text(L"没有可见项目",86,262,386,30,15,bg,1,DT_CENTER);
+            text(L"请先在「显示项目」里选择要看的读数。",86,296,386,24,12,soft,0,DT_CENTER);
+        }
+    }
+    roundBox(24,452,510,168,10,bg,line);
+    text(L"快速定位",40,458,118,23,12,muted,1,DT_CENTER);
+    for(int j=0;j<9;++j){
+        int i=C::Anchor+j;
+        auto b=C::box(i);bool selected=style.x==500*(j%3)&&style.y==500*(j/3);
+        roundBox(b.x,b.y,b.w,b.h,6,selected?pale:hot(i)?panel:bg,selected||hot(i)?accent:line);
+        roundBox(b.x+5+j%3*8,b.y+5+j/3*7,8,6,2,selected||hot(i)?accent:RGB(133,151,168));
+    }
+    rect(174,469,1,133,line);
+    const wchar_t* axes[]={L"水平",L"垂直",L"边距"};
+    for(int i=C::Horizontal;i<=C::Inset;++i){
+        auto b=C::box(i);
+        text(axes[i-C::Horizontal],190,b.y,42,30,13,ink);
+        slider(i);
+        text(i==C::Inset?fmt(L"%d px",style.inset):fmt(L"%.1f%%",(i==C::Horizontal?style.x:style.y)/10.),
+            459,b.y,58,30,13,muted,0,DT_RIGHT);
+    }
+    roundBox(552,124,324,496,10,bg,line);
+    text(L"配色",570,133,120,34,15,ink,1);
+    bool custom=true;
+    for(int j=0;j<4;++j){
+        auto t=C::themes[j];int id=C::FirstTheme+j;auto b=C::box(id);
+        bool selected=t.value==style.value&&t.label==style.label&&t.background==style.background;
+        if(selected)custom=false;
+        roundBox(b.x,b.y,b.w,b.h,8,selected?pale:bg,hot(id)||selected?accent:line);
+        roundBox(b.x+4,b.y+4,b.w-8,32,5,t.background);
+        text(L"Aa",b.x+4,b.y+3,36,32,16,t.value,2,DT_CENTER);
+        roundBox(b.x+44,b.y+16,7,7,4,t.label);
+        text(t.name,b.x,b.y+36,b.w,28,12,selected?accent:muted,selected?1:0,DT_CENTER);
+    }
+    text(custom?L"自定义":L"可单独修改下方颜色",676,133,182,34,12,muted,0,DT_RIGHT);
+    text(L"字号",570,258,80,32,14,ink,1);
+    // Keep a true-size specimen even when a large HUD needs to be scaled
+    // down to fit the positioning preview.
+    roundBox(655,253,114,39,8,style.background);
+    text(L"Aa  248",655,253,114,39,style.size,style.value,2,DT_CENTER);
+    text(fmt(L"%d px",style.size),758,258,100,32,15,accent,2,DT_RIGHT);
+    slider(C::Size);
+    control(C::box(C::Smaller),L"−",hot(C::Smaller),style.size>10);
+    control(C::box(C::Larger),L"＋",hot(C::Larger),style.size<24);
+    rect(570,340,287,1,line);
+    const wchar_t* names[]={L"数值颜色",L"标签与单位",L"背景颜色"};
+    for(int j=0;j<3;++j){
+        auto id=C::Digits+j;auto b=C::box(id);
+        COLORREF c=j==0?style.value:j==1?style.label:style.background;
+        text(names[j],570,b.y,121,b.h,13,ink);
+        roundBox(b.x,b.y,b.w,b.h,7,hot(id)?panel:bg,hot(id)?accent:line);
+        roundBox(b.x+10,b.y+8,20,19,5,c,RGB(168,182,195));
+        text(fmt(L"#%02X%02X%02X",GetRValue(c),GetGValue(c),GetBValue(c)),b.x+43,b.y,91,b.h,13,ink,2);
+        text(L"\uE70F",b.x+129,b.y,25,b.h,13,muted,3,DT_CENTER);
+    }
+    rect(570,502,287,1,line);
+    text(L"背景透明度",570,508,156,28,14,ink,1);
+    text(fmt(L"%d%%",style.transparency),750,508,108,28,15,accent,2,DT_RIGHT);
+    text(L"只改变底色，文字保持清晰。",570,534,285,23,12,muted);
+    slider(C::Transparency);
+    text(L"不透明",570,590,115,22,11,muted);
+    text(L"全透明",717,590,141,22,11,muted,0,DT_RIGHT);
+    rect(24,632,852,1,line);
+    auto light=[](COLORREF c){return (54*GetRValue(c)+183*GetGValue(c)+19*GetBValue(c))/256;};
+    bool similar=style.transparency<50&&std::min(std::abs(light(style.value)-light(style.background)),
+        std::abs(light(style.label)-light(style.background)))<55;
+    text(similar?L"文字和底色较接近，在游戏中可能不易看清。":!m.overlay?L"游戏内显示已关闭。保存后可在右上角开启。":
+        e.changed(m.prefs)?L"外观与显示项目将一起保存。取消可放弃本次修改。":
+        L"游戏内浮窗始终可点穿。使用预览区调整位置。",26,643,599,38,13,similar?RGB(157,83,22):muted);
+    control(C::box(C::Cancel),L"取消",hot(C::Cancel));
+    control(C::box(C::Apply),L"应用更改",hot(C::Apply),true,true);
+    if(ui.focus>=0){auto b=bounds(C::box(ui.focus));DrawFocusRect(dc_,&b);}
+}

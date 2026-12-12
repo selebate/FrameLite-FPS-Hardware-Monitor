@@ -1,0 +1,204 @@
+#pragma once
+
+#include "trace_core.h"
+#include "present_frames.h"
+#include <thread>
+#include <mutex>
+#include <utility>
+#include <atomic>
+
+namespace fl {
+struct Submission {
+    DWORD pid;
+    uint64_t chain,time;
+    bool gap;
+};
+inline uint64_t qpcNow(){
+    LARGE_INTEGER v{};
+    QueryPerformanceCounter(&v);
+    return static_cast<uint64_t>(v.QuadPart);
+}
+
+// A single trace can observe an active game and a pending foreground game.
+// ProcessTrace blocks, so ownership and shutdown are handled off the UI thread.
+template<class Core> class BasicPresent {
+    struct Demand {
+        DWORD main=0, next=0;
+        bool display=false;
+        bool contains(DWORD pid) const {return pid && (pid==main||pid==next);}
+        bool empty() const {return !main&&!next;}
+    };
+    HANDLE change_=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    std::thread service_;
+    std::mutex lock_;
+    Demand wanted_;
+    Core* active_=nullptr; // borrowed only under lock_
+    bool quit_=false;
+    ULONG error_=0;
+    bool full_=false;
+    uint64_t generation_=0;
+    DWORD closingPid_=0;
+    uint64_t until_=0,tailHz_=0,tailGeneration_=0;
+    std::vector<Submission> tail_;
+    bool lost_=false;
+    void run(){
+        for(;;){
+            WaitForSingleObject(change_,INFINITE);
+            Demand selected;
+            {
+                std::lock_guard<std::mutex> guard(lock_);
+                if(quit_)return;
+                if(wanted_.empty()||error_)continue;
+                selected=wanted_;
+            }
+            Core trace;
+            ULONG rc=trace.open(selected.main?selected.main:selected.next,nullptr,selected.display);
+            if(rc!=ERROR_SUCCESS){
+                std::lock_guard<std::mutex> guard(lock_);
+                if(!wanted_.empty())error_=rc;
+                continue;
+            }
+            if(selected.main&&selected.next)trace.include(selected.next);
+            std::thread pump;
+            ULONG exitCode=ERROR_SUCCESS;
+            try {pump=std::thread([&]{exitCode=trace.process();});}
+            catch(...){
+                trace.stop();
+                std::lock_guard<std::mutex> guard(lock_);
+                error_=ERROR_NOT_ENOUGH_MEMORY;
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock_);
+                active_=&trace;full_=selected.display;++generation_;
+            }
+            HANDLE wait[]={change_,pump.native_handle()};
+            bool unexpected=false;
+            for(;;){
+                DWORD signal=WaitForMultipleObjects(2,wait,FALSE,INFINITE);
+                std::lock_guard<std::mutex> guard(lock_);
+                unexpected=signal!=WAIT_OBJECT_0;
+                if(unexpected||quit_||wanted_.empty()||selected.display!=wanted_.display){
+                    active_=nullptr;
+                    break;
+                }
+                for(DWORD p:{wanted_.main,wanted_.next})if(p&&!selected.contains(p))trace.include(p);
+                for(DWORD p:{selected.main,selected.next})if(p&&!wanted_.contains(p))trace.exclude(p);
+                selected=wanted_;
+            }
+            trace.stop();
+            pump.join();
+            {
+                std::lock_guard<std::mutex> guard(lock_);
+                if(quit_)return;
+                if(closingPid_){
+                    trace.drainAll([&](DWORD pid,uint64_t chain,uint64_t time,bool gap){
+                        if(pid==closingPid_ && time<=until_)tail_.push_back({pid,chain,time,gap});
+                    });
+                    lost_=trace.lost();
+                    closingPid_=0;
+                }
+                if(unexpected&&!wanted_.empty())error_=exitCode?exitCode:ERROR_OPERATION_ABORTED;
+                if(!wanted_.empty()&&!error_)SetEvent(change_);
+            }
+        }
+    }
+public:
+    ~BasicPresent(){shutdown();if(change_)CloseHandle(change_);}
+    void shutdown(){
+        if(!service_.joinable())return;
+        {std::lock_guard<std::mutex> guard(lock_);quit_=true;wanted_={};}
+        SetEvent(change_);service_.join();
+    }
+    void request(DWORD main,DWORD next,bool display){
+        std::lock_guard<std::mutex> guard(lock_);
+        if(quit_)return;
+        if(main==next)next=0;
+        if(wanted_.main==main&&wanted_.next==next&&wanted_.display==display)return;
+        wanted_={main,next,display};
+        if(wanted_.empty())error_=0;
+        if(!change_){error_=ERROR_NOT_ENOUGH_MEMORY;return;}
+        if(!service_.joinable()&&!wanted_.empty()){
+            try{service_=std::thread(&BasicPresent::run,this);}
+            catch(...){error_=ERROR_NOT_ENOUGH_MEMORY;return;}
+        }
+        SetEvent(change_);
+    }
+    void stop(){request(0,0,false);}
+    // Stop flushes the last ETW buffers asynchronously. Accept only frames
+    // already submitted at the instant of the stop command.
+    bool finish(DWORD pid,uint64_t until){
+        std::lock_guard<std::mutex> guard(lock_);
+        if(!active_||!wanted_.contains(pid)||closingPid_)return false;
+        closingPid_=pid;until_=until;tail_.clear();lost_=false;
+        tailHz_=active_->frequency();tailGeneration_=generation_;
+        wanted_={};error_=0;
+        SetEvent(change_);
+        return true;
+    }
+    bool takeFinal(std::vector<Submission>& out,uint64_t& freq,uint64_t& gen,bool& lost){
+        std::lock_guard<std::mutex> guard(lock_);
+        if(closingPid_)return false;
+        freq=tailHz_;gen=tailGeneration_;lost=lost_;out.clear();out.swap(tail_);
+        return true;
+    }
+    // The lock guards only pointer lifetime and queue draining. Sorting and
+    // rendering never hold this lock. All batches are timestamped by ETW.
+    ULONG poll(std::vector<Submission>& out,uint64_t& frequency,uint64_t& generation){
+        out.clear();frequency=0;
+        std::lock_guard<std::mutex> guard(lock_);
+        if(error_)return error_;
+        if(active_&&full_==wanted_.display&&!wanted_.empty()){
+            frequency=active_->frequency();
+            generation=generation_;
+            active_->drainAll([&](DWORD pid,uint64_t chain,uint64_t time,bool gap){
+                if(wanted_.contains(pid))out.push_back({pid,chain,time,gap});
+            });
+        }
+        return ERROR_SUCCESS;
+    }
+};
+using Present = BasicPresent<TraceCore>;
+
+// Unconfirmed candidates keep their own intervals until promoted. This keeps a
+// foreground switch from contaminating the old game's Low or erasing its data.
+class FrameTarget {
+    uint64_t cutoff_=0, generation_=0;
+    PresentFrames frames_{0};
+    bool breakPending_=false;
+public:
+    DWORD pid=0;
+    std::vector<uint32_t> seed;
+    void begin(DWORD process,uint64_t cutoff=qpcNow()){
+        pid=process;cutoff_=cutoff;generation_=0;frames_.clear();seed.clear();breakPending_=false;
+    }
+    bool confirmed()const{return frames_.confirmed()&&!breakPending_;}
+    template<class F,class R>
+    void accept(const Submission& s,uint64_t freq,uint64_t generation,F frame,R reset){
+        if(!pid||s.pid!=pid||s.time<cutoff_||!freq)return;
+        if(generation_!=generation){
+            if(generation_)breakPending_=true;
+            frames_=PresentFrames(freq);generation_=generation;
+        }
+        if(s.gap){if(frames_.invalidate(s.chain))breakPending_=true;return;}
+        if(breakPending_){frames_.clear();reset();breakPending_=false;}
+        frames_.add(s.chain,s.time,frame,reset);
+    }
+    void preview(const Submission& s,uint64_t freq,uint64_t generation){
+        accept(s,freq,generation,[&](uint32_t us){if(seed.size()<8192)seed.push_back(us);},[&]{seed.clear();});
+    }
+};
+
+// Foreground debounce, negative cache and a bounded trial period. A new PID
+// never inherits a previous game's samples. Time values here are monotonic ms.
+struct Discovery {
+    DWORD seen=0, quiet=0;
+    uint64_t since=0, retry=0, started=0;
+    HWND window=nullptr;
+    bool ready(DWORD pid,HWND hwnd,uint64_t now){
+        if(pid!=seen||hwnd!=window){seen=pid;window=hwnd;since=now;}
+        return pid && (pid!=quiet||now>=retry) && now-since>=350;
+    }
+    void reject(DWORD pid,uint64_t now){quiet=pid;retry=now+20000;started=0;}
+};
+} // namespace fl

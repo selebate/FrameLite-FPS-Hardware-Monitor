@@ -1,0 +1,24 @@
+# Local build products, reports and settings
+/build/
+/dist/
+/backup/
+/reports/
+/FrameLite*.exe
+/FrameLite*.ini
+/FrameLite*.tmp
+/tests/*.exe
+/tests/*.png
+/tests/*.txt
+/tests/presentmon-gold-*.zip
+*.obj
+*.pdb
+*.ilk
+*.user
+.vs/
+.vscode/
+*.local
+*.log
+*.etl
+.env
+.env.*
+/*.png

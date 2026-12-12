@@ -1,0 +1,10 @@
+* text=auto
+*.png binary
+*.zip binary
+*.bin binary
+/vendor/PawnIO/*.p -text
+/vendor/PawnIO/*.inc -text
+/vendor/PawnIO/include/*.inc -text
+/vendor/PawnIO/COPYING -text
+/vendor/PawnIO/upstream-ci.yml.txt -text
+*.ps1 text eol=crlf

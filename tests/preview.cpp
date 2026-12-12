@@ -1,0 +1,58 @@
+// Renders the shipping GDI code with a fixed synthetic sample, no ETW, no window.
+#include "display_checks.h"
+#include <cstdio>
+#include <cassert>
+using namespace fl;
+int main(){
+    Model m;
+    View view;
+    m.duration=522;m.pid=123;m.name=L"ApexDrive.exe";m.r.game={248,248,164,132,4.03};
+    m.r.worstMs=24.8;m.r.average=239.6;m.r.count=28752;m.r.seconds=120;m.r.stale=false;
+    for(int i=0;i<110;++i)m.r.peaks[i]=4.45+((i*19)%17)*.095+(i%8==1?1.9:0);
+    for(int i=110;i<120;++i)m.r.peaks[i]=4.08+(i%4)*.067;
+    m.r.peaks[115]=7.58;m.r.peaks[119]=4.62;
+    m.r.peaks[19]=10.8;m.r.peaks[47]=13.1;m.r.peaks[74]=24.8;m.r.peaks[75]=12.6;m.r.peaks[93]=10.4;
+    m.prefs.frames={FpsNow,Fps1,Fps01};m.prefs.enabled=true;
+    m.prefs.order={GpuLoad,GpuTemp,GpuWatts,VramUsed,CpuLoad,RamUsed,CpuFreq,GpuFreq,FanSpeed,CpuWatts};
+    const double values[]={94,62,426.3,14.6,38.4,17.8,5420,2925,47,112.7};
+    for(int i=0;i<10;++i)m.samples.data[m.prefs.order[i]]={values[i],i<4?Origin::NVML:Origin::Windows};
+    m.prefs.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,CpuVolts};
+    m.prefs.style.x=0;
+    m.samples.data[VramTemp]={68.0,Origin::NvApi};m.samples.data[GpuVolts]={.96,Origin::NvApi};
+    m.samples.data[CpuVolts]={1.184,Origin::Pawn};m.samples.data[CpuTemp]={53,Origin::Pawn};m.samples.data[VramFreq]={14001,Origin::NVML};
+    // The chart header is informational. Test every point in the previous
+    // command area, and keep the two Low detail targets independently active.
+    for(int y=260;y<298;++y)for(int x=608;x<853;++x)assert(m.hit(x,y)<0);
+    for(int slot:{1,2}){
+        auto b=m.metricBox(slot);
+        assert(m.hit(b.x+b.w/2,b.y+b.h/2)==MetricStart+slot);
+    }
+    auto sample=m.prefs;auto reading=m.r;
+    for(int dpi:{96,144}){
+        view.dpi(dpi);
+        auto paint=[&](const wchar_t* name,bool hud=false){
+            bool ok=saveTestView(fmt(L"design-%s-%d.bmp",name,dpi).c_str(),view,m,hud);assert(ok);
+        };
+        m.prefs=sample;m.editor.open=false;
+        paint(L"home");
+        paint(L"hud",true);
+        m.prefs.spacing=0;paint(L"compact",true);
+        m.prefs.spacing=2;paint(L"wide",true);
+        m.prefs.enabled=false;m.prefs.spacing=1;paint(L"fps",true);
+        m.prefs=sample;m.editor.begin(m.prefs);m.editor.styling=true;paint(L"style");
+        auto& skin=m.editor.draft.style;
+        HudControls::choose(skin,HudControls::FirstTheme+1);skin.transparency=65;skin.x=0;skin.y=1000;paint(L"mint");
+        m.editor.begin(m.prefs);m.editor.change(SensorEditor::GpuTab);
+        m.editor.locate(FrameCount+int(GpuVolts));paint(L"editor");
+        m.editor.styling=false;m.editor.open=false;
+        m.pid=0;m.r={};m.name.clear();paint(L"standby");
+        auto values=m.samples;auto status=m.status;
+        m.limited=true;m.needAccess=true;m.fallback=true;
+        m.samples.data[CpuTemp]={};m.samples.data[CpuVolts]={};
+        m.status=L"正在尝试已运行的 RTSS。也可手动选择游戏，仅显示可用的硬件数据。";
+        m.refreshOutput(true);paint(L"limited");
+        m.pid=123;m.name=L"ApexDrive.exe";m.r=reading;m.refreshOutput();
+        paint(L"limited-data");
+        m.limited=false;m.needAccess=false;m.fallback=false;m.status=status;m.samples=values;
+    }
+}

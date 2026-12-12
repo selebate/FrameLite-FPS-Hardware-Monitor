@@ -1,0 +1,176 @@
+// Exercise only the launch decision and in-memory samples. This translation
+// unit deliberately excludes the actual ShellExecuteExW launch helper.
+#ifndef FRAMELITE_TEST
+#define FRAMELITE_TEST
+#endif
+#include "startup_access.h"
+#include "view.h"
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+using namespace fl;
+
+static void check(bool ok,const char* name){
+    if(!ok){std::fprintf(stderr,"Access test failed: %s\n",name);std::exit(1);}
+}
+
+static void startupDecisions(){
+    using namespace startup;
+    const wchar_t* ignored[]={L"--no-elevate",L"unknown",L"--standalone-extra",L"x--no-elevate"};
+    auto plain=parse(_countof(ignored),ignored);
+    check(!plain.standalone&&!plain.noElevate,"ignore argv[0], unsupported switches and substrings");
+    const wchar_t* both[]={L"FrameLite.exe",L"--standalone",L"--no-elevate",L"--standalone"};
+    auto combined=parse(_countof(both),both);
+    check(combined.standalone&&combined.noElevate,"independent flags in either order");
+
+    for(bool standalone:{false,true}){
+        const wchar_t* args[]={L"FrameLite.exe",L"--standalone"};
+        auto opts=parse(standalone?2:1,args);
+        check(opts.standalone==standalone&&!opts.noElevate,"initial launch options");
+        int calls=0;
+        auto accepted=[&](bool inner){
+            ++calls;check(inner==standalone,"request preserves explicit source override");
+            return DWORD(ERROR_SUCCESS);
+        };
+        check(begin(opts,true,accepted).state==State::Full&&!calls,"already elevated");
+        auto reply=begin(opts,false,accepted);
+        check(reply.state==State::HandedOff&&!reply.error&&calls==1,"parent hands off exactly once");
+
+        // Parse the exact parameters the child receives, without executing it.
+        Text cmd=Text(L"\"C:\\Sample Path\\FrameLite.exe\" ")+childArgs(standalone);
+        int argc=0;
+        auto argv=CommandLineToArgvW(cmd.c_str(),&argc);
+        check(argv&&argc==(standalone?3:2),"only whitelisted child options");
+        auto child=parse(argc,argv);
+        LocalFree(argv);
+        check(child.noElevate&&child.standalone==standalone,"handoff marker and source preserved");
+        check(begin(child,false,accepted).state==State::Standard&&calls==1,"marker prevents loop, grants nothing");
+        check(begin(child,true,accepted).state==State::Full&&calls==1,"child trusts actual token");
+        for(DWORD failure:{DWORD(ERROR_CANCELLED),DWORD(ERROR_ACCESS_DENIED),DWORD(ERROR_FILE_NOT_FOUND)}){
+            calls=0;
+            auto failed=begin(opts,false,[&](bool hold){
+                ++calls;check(hold==standalone,"failure retains source option");return failure;
+            });
+            check(failed.state==State::Standard&&failed.error==failure&&calls==1,"cancel/error continues locally once");
+        }
+    }
+}
+
+static int hitCenter(const Model& m,Box box){
+    return m.hit(box.x+box.w/2,box.y+box.h/2);
+}
+
+static void projectedSensors(){
+    Model m;
+    m.limited=true;m.accessError=ERROR_CANCELLED;
+    m.prefs.enabled=true;m.prefs.source=2;m.prefs.spacing=2;
+    m.prefs.style.x=170;m.prefs.style.y=820;m.prefs.style.size=16;
+    m.prefs.order={CpuTemp,GpuLoad,CpuFreq,CpuWatts,GpuVolts,VramTemp,RamUsed,CpuLoad,Ccd1};
+    m.prefs.frames={Fps01,FpsNow,Fps1};
+    const auto original=m.prefs.encode();
+    m.refreshOutput(true);
+    check(m.output().order.empty()&&!m.output().hasOverlay()&&m.hwPages()==0,"empty before first samples");
+    check(hitCenter(m,m.cell(0))<0&&hitCenter(m,m.metricBox(0))<0,"hidden values have no hit targets");
+    check(m.accessButton()&&hitCenter(m,buttons[Access])==Access,"manual retry while idle");
+    CompactHud hud;
+    check(!hud.render(m,m.output(),96),"nothing to submit");
+
+    m.samples.temperatureDenied=true;
+    m.samples.data[GpuLoad]={0,Origin::NVML};
+    m.samples.data[CpuTemp]={44,Origin::HWiNFO};
+    m.samples.data[CpuFreq]={4600,Origin::WindowsEstimate};
+    m.samples.data[CpuWatts]={std::numeric_limits<double>::infinity(),Origin::Energy};
+    m.samples.data[GpuVolts]={0.93,Origin::NvApi};
+    m.samples.data[VramTemp]={std::numeric_limits<double>::quiet_NaN(),Origin::AB};
+    m.samples.data[RamUsed]={14,Origin::Windows};
+    m.samples.data[FanSpeed]={48,Origin::NVML}; // unselected preview data
+    m.samples.data[Ccd1]={43,Origin::None};
+    check(m.refreshOutput(),"new readable set");
+    check(m.output().order==std::vector<SensorId>{CpuTemp,GpuLoad,CpuFreq,GpuVolts,RamUsed},
+          "valid zero, shared fallback and estimates retained, invalid/unselected readings excluded");
+    check(m.output().style==m.prefs.style&&m.output().spacing==2&&m.output().source==2,"display settings retained");
+    Model::DeviceRow rows[5]{};
+    check(m.deviceRows(rows)==3&&rows[0].ids[1]==CpuFreq&&rows[1].ids[1]==GpuVolts&&rows[2].ids[0]==RamUsed,
+          "overview device groups and order");
+    check(hitCenter(m,m.cell(5))==SensorStart+5&&hitCenter(m,m.cell(6))<0,"hit test respects sparse rows");
+    check(hud.render(m,m.output(),96)&&hud.layer().width()==m.output().hudWidth()&&
+          hud.layer().height()==m.output().hudHeight(),"hardware only HUD uses projected dimensions");
+    m.hover=SensorStart+5;m.samples.data[GpuLoad].value=67;
+    check(!m.refreshOutput()&&m.hover==SensorStart+5,"ordinary value update retains hit targets");
+    m.samples.data[CpuLoad]={12,Origin::Windows};
+    m.samples.data[CpuWatts]={68,Origin::Energy};
+    m.samples.data[VramTemp]={65,Origin::AB};
+    check(m.refreshOutput()&&m.hover==-1&&m.output().order.size()==8,"second sample restores delayed measurements");
+    m.samples={};
+    check(m.refreshOutput()&&!m.output().hasOverlay(),"all readings lost");
+    check(m.prefs.encode()==original,"projection never modifies persisted order or settings");
+    m.editor.begin(m.prefs);
+    check(m.editor.draft.encode()==original&&!m.editor.changed(m.prefs),"editor keeps unavailable choices");
+    m.limited=false;m.refreshOutput(true);
+    check(m.output().encode()==original,"full launch restores all configured content");
+}
+
+static void pagesAndMasks(){
+    Model m;m.limited=true;m.prefs.enabled=true;m.prefs.order.clear();
+    for(int i=0;i<SensorCount;++i){
+        m.prefs.order.push_back(SensorId(i));m.samples.data[i]={1,Origin::Windows};
+    }
+    m.refreshOutput(true);
+    check(m.hwPages()>1&&hitCenter(m,buttons[NextHw])==NextHw,"more than one device page");
+    m.sensorPage=m.hwPages()-1;m.hover=SensorStart;
+    check(!m.refreshOutput()&&m.sensorPage>0,"stable page after unchanged sensor mask");
+    int page=m.sensorPage;
+    m.pid=11;m.r.count=1;
+    check(m.refreshOutput()&&m.sensorPage==page&&m.hover==SensorStart,"frame source must not reset hardware page");
+    m.frameLost=true;
+    check(m.refreshOutput()&&m.sensorPage==page&&m.hover==SensorStart,"frame dropout leaves hardware hit targets intact");
+    m.samples={};m.samples.data[RamUsed]={8,Origin::Windows};
+    check(m.refreshOutput()&&m.sensorPage==0&&m.hover==-1&&m.hwPages()==1,"shrink to one page");
+    check(hitCenter(m,buttons[NextHw])<0&&hitCenter(m,m.cell(0))==SensorStart,"paging controls removed");
+    m.prefs.enabled=false;m.refreshOutput(true);
+    check(!m.output().hasOverlay()&&m.prefs.order.size()==SensorCount,"hardware switch keeps all choices");
+    m.prefs.enabled=true;m.prefs.columns=2;m.prefs.style.transparency=80;m.refreshOutput(true);
+    check(m.output().order==std::vector<SensorId>{RamUsed}&&m.output().columns==2,"re-enable and reconfigure");
+    m.prefs.style.transparency=50;m.refreshOutput(true);
+    check(m.output().style.transparency==50,"unchanged visibility mask still accepts style changes");
+}
+
+static void frameSources(){
+    Model m;m.limited=true;m.prefs.enabled=false;
+    m.prefs.frames={Fps1,FrameMs,FpsNow,Fps01};
+    for(int source:{0,1,2}){
+        m.prefs.source=m.source=source;
+        auto original=m.prefs.encode();
+        m.pid=11;m.needAccess=false;m.fallback=false;m.frameLost=false;m.r={};
+        m.refreshOutput(true);
+        check(!m.accessButton()&&hitCenter(m,buttons[Access])<0,"no restart during capture");
+        check(m.native()==(source!=2)&&m.rtssSource()==(source==2),"honor saved capture source");
+        check(!m.framesReady()&&!m.output().hasOverlay(),"no frame source yet");
+        m.r.count=1;m.r.stale=false;m.r.game={1,63,63,63,16};
+        check(m.refreshOutput()&&m.framesReady()&&m.output().frames==m.prefs.frames,"first frame in ordinary mode");
+        check(hitCenter(m,m.metricBox(2))==MetricStart+2,"frame card hits match selected order");
+        m.r.stale=true;
+        check(m.refreshOutput()&&m.output().frames==std::vector<FrameId>{Fps1,FpsNow,Fps01},"unavailable frame time cannot leave a hole");
+        m.r.stale=false;
+        check(m.refreshOutput()&&m.output().frames==m.prefs.frames,"frame time returns in original position");
+        m.needAccess=source!=2;m.fallback=source==0;m.frameLost=true;m.chart=55;m.hover=MetricStart;
+        check(m.refreshOutput()&&!m.framesReady()&&m.chart==-1&&m.hover==-1,"lost source hides live chart and cards");
+        check(!m.native()&&m.rtssSource()==(source!=1)&&m.sensorsOnly()==(source==1),"fallback respects native-only");
+        check(!m.output().hasOverlay()&&hitCenter(m,m.metricBox(0))<0,"lost source cannot display stale values");
+        if(source!=1){
+            m.frameLost=false;
+            check(m.refreshOutput()&&m.framesReady()&&m.output().hasOverlay(),"RTSS frame stream recovered");
+            m.frameLost=true;m.refreshOutput();
+        }
+        m.pid=0;
+        check(m.refreshOutput()&&m.framesReady()&&m.enabled(Export)&&m.output().frames==m.prefs.frames,
+              "stopped capture retains recorded data");
+        check(m.prefs.encode()==original,"source fallback never rewrites the saved preferences");
+    }
+}
+
+int main(){
+    startupDecisions();projectedSensors();pagesAndMasks();frameSources();
+    std::puts("Access: simulated startup consent, retry isolation, sensor visibility, HUD, hit targets, paging, ETW/RTSS and settings passed.");
+}
