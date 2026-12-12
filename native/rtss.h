@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 
 #include <windows.h>
 #include <atomic>
@@ -41,7 +42,7 @@ class Rtss {
         slotPid_ = 0;
     }
 
-    const wchar_t* map() noexcept {
+    Notice map() noexcept {
         // A crashed writer may leave a view without marking its signature dead.
         // Reopen idle views periodically, but never remap on each active poll.
         const auto now = GetTickCount64();
@@ -50,31 +51,31 @@ class Rtss {
             HANDLE file = OpenFileMappingW(FILE_MAP_READ, FALSE, L"RTSSSharedMemoryV2");
             if (!file) {
                 switch (GetLastError()) {
-                case ERROR_FILE_NOT_FOUND: return L"请先启动 RTSS";
-                case ERROR_ACCESS_DENIED: return L"无法读取 RTSS，请检查权限";
-                default: return L"RTSS 暂时不可用";
+                case ERROR_FILE_NOT_FOUND: return Notice{L"请先启动 RTSS",L"Start RTSS to capture frame times."};
+                case ERROR_ACCESS_DENIED: return Notice{L"无法读取 RTSS，请检查权限",L"Cannot read RTSS. Check access permissions."};
+                default: return Notice{L"RTSS 暂时不可用",L"RTSS is temporarily unavailable."};
                 }
             }
             view_ = static_cast<const BYTE*>(MapViewOfFile(file, FILE_MAP_READ, 0, 0, 0));
             CloseHandle(file);
-            if (!view_) return L"RTSS 暂时不可用";
+            if (!view_) return Notice{L"RTSS 暂时不可用",L"RTSS is temporarily unavailable."};
             MEMORY_BASIC_INFORMATION info{};
             if (!VirtualQuery(view_, &info, sizeof(info)) || info.State != MEM_COMMIT ||
                 info.BaseAddress != view_ || info.RegionSize < 20) {
                 unmap();
-                return L"RTSS 共享内存不可用";
+                return Notice{L"RTSS 共享内存不可用",L"RTSS shared memory is unavailable."};
             }
             bytes_ = info.RegionSize;
             touched_ = now;
         }
         if (read(view_) != Signature) {
             unmap();
-            return L"等待 RTSS 就绪";
+            return Notice{L"等待 RTSS 就绪",L"Waiting for RTSS…"};
         }
-        return nullptr;
+        return {};
     }
 
-    const wchar_t* locate(DWORD pid) noexcept {
+    Notice locate(DWORD pid) noexcept {
         if (auto error = map()) return error;
         version_ = read(view_ + 4);
         const SIZE_T stride = read(view_ + 8), start = read(view_ + 12), slots = read(view_ + 16);
@@ -82,19 +83,19 @@ class Rtss {
             stride < Cursor + sizeof(U32) || ((start | stride) & 3) != 0 || slots > 4096 ||
             slots > (bytes_ - start) / stride) {
             unmap();
-            return L"RTSS 共享内存格式不兼容";
+            return Notice{L"RTSS 共享内存格式不兼容",L"Unsupported RTSS shared memory format."};
         }
         const SIZE_T end = start + stride * slots;
         if (slotPid_ == pid && slot_ >= start && slot_ < end &&
-            (slot_ - start) % stride == 0 && read(view_ + slot_) == pid) return nullptr;
+            (slot_ - start) % stride == 0 && read(view_ + slot_) == pid) return {};
         for (SIZE_T offset = start; offset < end; offset += stride) {
             if (read(view_ + offset) != pid) continue;
             slot_ = offset;
             slotPid_ = pid;
-            return nullptr;
+            return {};
         }
         slotPid_ = 0;
-        return L"等待 RTSS 识别游戏";
+        return Notice{L"等待 RTSS 识别游戏",L"Waiting for RTSS to detect the game…"};
     }
 
     static bool ignoreWindow(HWND hwnd) noexcept {
@@ -195,16 +196,16 @@ public:
     }
 
     template<class F, class R>
-    const wchar_t* poll(DWORD pid, F frameUs, R reset) {
+    Notice poll(DWORD pid, F frameUs, R reset) {
         if (pid_ && pid_ != pid) { begin(false); reset(); }
-        if (!pid) return L"等待选择游戏";
+        if (!pid) return Notice{L"等待选择游戏",L"Select a game to begin."};
         if (auto error = locate(pid)) {
             if (pid_) { begin(false); reset(); }
             return error;
         }
         U32 position = 0;
         U32* data = buffers_[1 - previous_];
-        if (!snapshot(pid, position, data)) return L""; // retry next tick with the old cursor
+        if (!snapshot(pid, position, data)) return {}; // retry next tick with the old cursor
         U32 first = position_ & Mask, count = 0;
         if (!pid_ && seed_) {
             // Include an interval ending exactly 1 second before the latest one.
@@ -231,7 +232,7 @@ public:
         position_ = position;
         previous_ = 1 - previous_;
         for (U32 i = 0; i < count; ++i) frameUs(data[(first + i) & Mask]);
-        return L"";
+        return {};
     }
 
     void close() noexcept { begin(false); resetAuto(); unmap(); }

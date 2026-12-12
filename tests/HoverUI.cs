@@ -254,6 +254,12 @@ internal static class HoverUI
         string saved = File.ReadAllText(Ini);
         Click(324, 30);
         byte[] editor = Sweep("Settings", "hover-editor.png", 312);
+        Check(Send(PaintProbe, 7, 0) == 1, "The native search cue banner is missing");
+        DragPreview(327,245,327,612);
+        Check(Difference(editor,Snapshot(null,312))>300,"Scroll thumb did not move the catalogue");
+        DragPreview(327,575,327,218);
+        Check(Difference(editor,Snapshot(null,312))==0,"Scroll thumb did not return to the first row");
+        Console.WriteLine("Native EDIT cue banner and catalogue scroll thumb passed.");
         DragFrame(470, 580);
         Check(Difference(editor, Snapshot(null, 312)) > 300, "Frame preview drag did not move the first item");
         DragFrame(580, 470);
@@ -454,6 +460,33 @@ internal static class HoverUI
         Check(File.ReadAllText(Ini)==saved,"Switching spacing altered other preferences");
         Console.WriteLine("Direct readout editing, quick appearance, clear search and spacing apply/cancel passed.");
     }
+    private static void CheckLanguages()
+    {
+        byte[] home = Snapshot(null);
+        string saved = File.ReadAllText(Ini);
+        Click(550,30);
+        Check(File.ReadAllText(Ini)==saved.Replace("Language=zh-CN","Language=en"),"Only language may change");
+        byte[] en = Sweep("Home.EN", "hover-en-home.png");
+        Check(RegionDifference(home,en,24,60,870,680)>300,"Overview was not translated");
+        Click(324,30);
+        Check(Send(PaintProbe,7,0)==1,"English cue banner missing");
+        Sweep("Editor.EN","hover-en-editor.png",312);
+        Search("VRAM temperature");
+        Click(75,236);
+        byte[] edited = Snapshot(null,312);
+        Click(550,30);
+        Check(Field(312)=="VRAM temperature" && Send(PaintProbe,7,0)==1,"Search or cue lost on Chinese switch");
+        Check(File.ReadAllText(Ini)==saved,"Language switch committed an overlay draft");
+        Click(550,30);
+        Check(Field(312)=="VRAM temperature"&&Difference(edited,Snapshot(null,312))==0,"Editor did not round trip");
+        Click(356,91);
+        Sweep("Appearance","hover-en-style.png");
+        Click(550,30);
+        Check(!SearchShown()&&File.ReadAllText(Ini)==saved,"Language switch opened a hidden search field or committed a draft");
+        Click(685,660);
+        Check(Difference(home,Snapshot(null))==0,"Chinese home did not return to its initial state");
+        Console.WriteLine("English overview, translated live search, draft, style and return to Chinese passed.");
+    }
     private static void Test()
     {
         byte[] home = Sweep("Home", "hover-home.png");
@@ -493,6 +526,7 @@ internal static class HoverUI
         CheckDeviceGroups();
         CheckShortcuts();
         CheckAppearance();
+        CheckLanguages();
         long large = Send(PaintProbe, 4, 0);
         long strip = Send(PaintProbe, 5, 0);
         int lw = (int)(large & 65535), lh = (int)(large >> 16);
@@ -521,6 +555,28 @@ internal static class HoverUI
         Leave();Send(PaintProbe,0,0);
         Check(Counters()[3]==0 && Difference(chart,Snapshot(null))==0,"Chart left stale points");
         Console.WriteLine("Chart tooltips and inactive chart header passed.");
+        Check(Send(PaintProbe,8,0)==1,"Cancel did not preserve unexported captures");
+        Click(550,30);
+        Check(File.ReadAllText(Ini).Contains("Language=en"),"Language switch while two captures are pending");
+        Check(Send(PaintProbe,9,0)==1,"Failed to request save and close");
+        Check(bench.WaitForExit(4500),"Save before closing timed out");
+        var folder=Path.Combine(Build,"reports");
+        foreach(string game in new[]{"PreviousTest","CurrentTest"}){
+            bool found=false;
+            foreach(string path in Directory.GetFiles(folder,"frames-"+game+"-*.csv")){
+                if(File.GetLastWriteTimeUtc(path)<bench.StartTime.ToUniversalTime().AddSeconds(-1))continue;
+                var lines=File.ReadAllLines(path);
+                var meta=File.ReadAllText(Path.ChangeExtension(path,".json"));
+                bool prior=game=="PreviousTest";
+                Check(lines.Length==(prior?2:3)&&lines[0]=="Frame,ElapsedMs,FrameTimeMs"&&
+                      lines[lines.Length-1]==(prior?"1,7.000,7.000":"2,9.000,5.000")&&
+                      meta.Contains(game+".exe")&&meta.Contains(prior?"RTSS":"PresentMon ETW"),
+                      "Exported capture mismatched "+game);
+                found=true;
+            }
+            Check(found,"Missing capture "+game);
+        }
+        Console.WriteLine("WM_CLOSE cancel and background save of both captures passed.");
     }
     public static int Main()
     {
@@ -536,7 +592,8 @@ internal static class HoverUI
                 // Simulate an older configuration that interleaves three devices.
                 File.WriteAllText(Ini, "[Hardware]\r\nEnabled=0\r\nColumns=3\r\n" +
                     "Order=gpu.usage,cpu.usage,gpu.temp,ram.used,gpu.power,gpu.memory\r\n" +
-                    "[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01,avg\r\n", Encoding.ASCII);
+                    "[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01,avg\r\n" +
+                    "[Interface]\r\nLanguage=zh-CN\r\n", Encoding.ASCII);
                 using (bench = Process.Start(new ProcessStartInfo(exe, "--refresh-test") {
                     WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true
                 }))

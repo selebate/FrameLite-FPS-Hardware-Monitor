@@ -37,6 +37,8 @@ public:
     EnergyMeter(const EnergyMeter&) = delete;
     EnergyMeter& operator=(const EnergyMeter&) = delete;
     ~EnergyMeter() { close(); }
+    bool primed() const noexcept { return primed_; }
+    void resetBaseline() noexcept { primed_ = false; }
 
     void close() noexcept {
         if (query_) PdhCloseQuery(query_);

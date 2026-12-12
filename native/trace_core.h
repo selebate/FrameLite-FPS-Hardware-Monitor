@@ -10,7 +10,39 @@
 #include <PresentMonTraceSession.hpp>
 
 namespace fl {
+// ETW names are machine-wide. The lock and identity both scope recovery to
+// this Windows session, including collectors running outside the desktop UI.
+struct TraceIdentity {
+    std::wstring name;
+    GUID guid;
+    explicit TraceIdentity(DWORD desktop)
+        : name(L"FrameLite.PresentData.Session."+std::to_wstring(desktop)),
+          guid{0x817a4003,0xd2c7,0x4681,{0x85,0xda,0xb3,0x45,0,0,0,0}} {
+        for(int i=0;i<4;++i)guid.Data4[4+i]=BYTE(desktop>>(8*i));
+    }
+    template<class Start,class Control>
+    ULONG open(Start start,Control control)const{
+        ULONG rc=start();
+        if(rc!=ERROR_ALREADY_EXISTS)return rc;
+        struct Properties {
+            EVENT_TRACE_PROPERTIES value;
+            wchar_t logger[1025],file[1025];
+        } props{};
+        auto& p=props.value;
+        p.Wnode.BufferSize=sizeof(props);
+        p.LoggerNameOffset=offsetof(Properties,logger);
+        p.LogFileNameOffset=offsetof(Properties,file);
+        rc=control(&p,EVENT_TRACE_CONTROL_QUERY);
+        if(rc==ERROR_WMI_INSTANCE_NOT_FOUND)return start();
+        if(rc)return rc;
+        if(!IsEqualGUID(p.Wnode.Guid,guid)||!(p.LogFileMode&EVENT_TRACE_REAL_TIME_MODE))
+            return ERROR_ALREADY_EXISTS;
+        rc=control(&p,EVENT_TRACE_CONTROL_STOP);
+        return !rc||rc==ERROR_WMI_INSTANCE_NOT_FOUND?start():rc;
+    }
+};
 class TraceCore {
+    HANDLE liveLock_=nullptr;
     DWORD pid_=0;
     PMTraceConsumer consumer_{2048};
     PMTraceSession session_{};
@@ -34,9 +66,22 @@ public:
         // Bounded offline tests can drain synchronously after ProcessTrace.
         consumer_.mDisableOfflineBackpressure=etlPath!=nullptr;
         session_.mPMConsumer=&consumer_;
-        auto name=L"FrameLite.PresentData."+std::to_wstring(GetCurrentProcessId());
-        ULONG rc=session_.Start(etlPath,name.c_str());
-        if(rc!=ERROR_SUCCESS)return rc;
+        ULONG rc;
+        if(etlPath)rc=session_.Start(etlPath,L"FrameLite.Offline");
+        else{
+            DWORD desktop=0;
+            if(!ProcessIdToSessionId(GetCurrentProcessId(),&desktop))return GetLastError();
+            TraceIdentity id(desktop);
+            SetLastError(ERROR_SUCCESS);
+            liveLock_=CreateMutexW(nullptr,FALSE,L"Local\\FrameLite.PresentData.Owner");
+            if(!liveLock_)return GetLastError();
+            if(GetLastError()==ERROR_ALREADY_EXISTS){stop();return ERROR_BUSY;}
+            rc=id.open([&]{return session_.Start(nullptr,id.name.c_str(),&id.guid);},
+                [&](EVENT_TRACE_PROPERTIES* props,ULONG code){
+                    return ControlTraceW(0,id.name.c_str(),props,code);
+                });
+        }
+        if(rc!=ERROR_SUCCESS){stop();return rc;}
         opened_=true;
         handle_=session_.mTraceHandle;
         consumer_.mDeferralTimeLimit=frequency()*2;
@@ -53,6 +98,7 @@ public:
     }
     void stop(){
         if(opened_){session_.Stop();opened_=false;}
+        if(liveLock_){CloseHandle(liveLock_);liveLock_=nullptr;}
     }
     template<class F> void drainAll(F callback){
         processes_.clear();

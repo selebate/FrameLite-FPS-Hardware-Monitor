@@ -1,8 +1,8 @@
 # 从源码构建 FrameLite
 
-[项目说明](README.md) · [使用手册](docs/USAGE.md)
+[项目说明](README.md) · [使用手册](docs/USAGE.md) · [Build instructions in English](README.en.md#build-from-source)
 
-如果你下载的是 `FrameLite-windows-x64.zip`，可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于源码包或完整源码目录。请不要在已解压的运行包里执行这些命令。
+如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite/releases/download/v0.1.0-preview.2/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
 
 ## 编译环境
 
@@ -50,7 +50,7 @@ Get-FileHash -Algorithm SHA256 .\FrameLite-source.zip, .\FrameLite-windows-x64.z
 | `vendor/PresentMon/` | 帧采集源码、许可证及本地变更说明 |
 | `vendor/PawnIO/` | 固定版本的签名模块、对应源文件、头文件、构建记录及许可。编译时核对三个签名模块的哈希 |
 | `tests/` | 自动化测试和模拟窗口。`low_bench.cpp` 用于版本间基准，需要另备旧版 `stats.h` |
-| `src/` | 早期 C# 参照实现，仅供开发测试，不属于日常运行依赖 |
+| `tests/reference/` | C# 参照实现，供性能对比与 D3D11 测试程序编译使用。运行包不含这些文件 |
 
 如已有自备的 clang-cl 工具链，可将 `FRAMELITE_TOOLCHAIN` 设置为包含下列结构的**工具链根目录**。仅安装 LLVM 而没有 MSVC 头文件、库和 Windows SDK 无法完成链接。无需设置机器级环境变量。
 

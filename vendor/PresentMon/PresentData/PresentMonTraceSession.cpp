@@ -411,7 +411,8 @@ ULONG CALLBACK BufferCallback(EVENT_TRACE_LOGFILE* pLogFile)
 
 ULONG PMTraceSession::Start(
     wchar_t const* etlPath,
-    wchar_t const* sessionName)
+    wchar_t const* sessionName,
+    GUID const* sessionGuid)
 {
     assert(mPMConsumer != nullptr);
     assert(mSessionHandle == 0);
@@ -428,6 +429,7 @@ ULONG PMTraceSession::Start(
         sessionProps.Wnode.BufferSize = (ULONG) sizeof(TraceProperties);
         sessionProps.Wnode.ClientContext = mTimestampType;          // Clock resolution to use when logging the timestamp for each event
         sessionProps.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        if (sessionGuid != nullptr) sessionProps.Wnode.Guid = *sessionGuid;
         sessionProps.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;      // We have a realtime consumer, not writing to a log file
         sessionProps.LoggerNameOffset = offsetof(TraceProperties, mSessionName);  // Location of session name; will be written by StartTrace()
 

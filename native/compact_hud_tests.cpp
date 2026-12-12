@@ -103,7 +103,7 @@ static void checkFrameRendering(){
     m.r.worstMs=1537.25;m.r.average=232.6;
     p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
     CompactHud brush;
-    for(int spacing=0;spacing<3;++spacing)for(int dpi:{96,120,144,168,192}){
+    for(int spacing=0;spacing<3;++spacing)for(int dpi:{74,96,120,144,168,192,355}){
         p.spacing=spacing;
         p.frames={FpsNow,Fps1,Fps01};
         require(brush.render(m,p,dpi,false),"real frame strip");
@@ -141,6 +141,87 @@ static void checkFrameRendering(){
     }
 }
 
+static void checkStableAnchors(){
+    Model m;
+    auto& p=m.prefs;
+    p.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
+    p.enabled=true;
+    p.order={VramFreq,VramTemp,GpuLoad,CpuTemp,CpuFreq,CpuEff,RamHot,Dimm1,RamUsed};
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    m.r.count=3000;m.r.stale=false;
+    CompactHud brush;
+    const auto& layer=brush.layer();
+    for(int dpi:{74,96,120,144,168,192,355})for(int spacing=0;spacing<3;++spacing){
+        p.spacing=spacing;
+        m.r.game={3000,8,7,5,1.11};m.r.average=8.1;m.r.worstMs=2.22;
+        for(auto id:p.order)m.samples.data[id]={9,Origin::Pawn};
+        require(brush.render(m,p,dpi),"render short values");
+        std::vector<DWORD> shortValues(layer.pixels(),layer.pixels()+layer.width()*layer.height());
+        // Also cover the ellipsis path at the largest uint32_t frame time.
+        m.r.game={3000,1980,1150,1010,101.88};m.r.average=1234.5;m.r.worstMs=UINT32_MAX/1000.;
+        for(auto id:p.order)m.samples.data[id]={100,Origin::Pawn};
+        m.samples.data[VramFreq]={14001,Origin::NVML};
+        m.samples.data[CpuFreq]={5325,Origin::WindowsEstimate};
+        m.samples.data[CpuEff]={5200,Origin::Pawn};
+        require(brush.render(m,p,dpi),"render long values");
+        require(shortValues.size()==size_t(layer.width())*layer.height(),"numeric changes keep the same dimensions");
+        int changes=0;
+        for(size_t i=0;i<shortValues.size();++i){
+            auto delta=layer.pixels()[i]^shortValues[i];
+            require(!(delta&0xff00u),"frame and hardware captions and units have fixed pixel positions");
+            if(delta&0xff0000u)++changes;
+        }
+        require(changes>100,"the numeric masks actually changed");
+    }
+}
+
+static void liveLanguageSwitch(){
+    Model m;
+    auto& p=m.prefs;
+    p.enabled=true;
+    p.frames={FpsNow,Fps1,Fps01,FpsAverage,FrameMs,LongestMs};
+    p.order={CpuFreq,CpuEff,CoreLast,EffectiveLast,RamHot,Dimm1,GpuLoad,VramTemp,VramFreq};
+    CompactHud live;
+    auto pixels=[&](CompactHud& hud){
+        require(hud.render(m,p,144,true),"bilingual sample");
+        const auto& layer=hud.layer();
+        return std::vector<DWORD>(layer.pixels(),layer.pixels()+layer.width()*layer.height());
+    };
+    setLanguage(Language::Chinese);
+    auto before=pixels(live);
+    setLanguage(Language::English);
+    require(CompactHud::rowLabel(EffectiveLast)==L"Eff. 16"&&CompactHud::rowLabel(CoreLast)==L"Core 16",
+            "English core labels retain the core number");
+    CompactHud fresh;
+    auto after=pixels(live);
+    require(after!=before&&after==pixels(fresh),"a live language switch resets all cached caption measurements");
+    setLanguage(Language::Chinese);
+    require(before==pixels(live),"switching back restores the exact original layout");
+}
+
+static void checkShadowSpans(){
+    HudLayer layer;
+    HudStyle style;style.transparency=100;style.label=RGB(0,255,0);
+    // Exercise a full blank span, isolated mask pixels, their shadow-only
+    // scanline, and a trailing pixel outside the four-pixel copy path.
+    for(int dpi:{96,144,288}){
+        const int shift=MulDiv(1,dpi,96);
+        auto dc=layer.begin(19,9,style,dpi);
+        require(dc!=nullptr,"shadow test DIB");
+        SetDCBrushColor(dc,HudLayer::labelMask);
+        for(int x:{1,8,18}){
+            RECT r{x,0,x+1,1};
+            FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        }
+        layer.finish(style);
+        for(int y=0;y<9;++y)for(int x=0;x<19;++x){
+            bool marked=x==1||x==8||x==18;
+            DWORD expected=!marked?0:y==0?0xff00ff00u:y==shift?0x88000000u:0;
+            require(layer.pixels()[19*y+x]==expected,"blank spans preserve every shadow and the row tail");
+        }
+    }
+}
+
 static void checkGroupedRendering(){
     Model m;
     auto& p=m.prefs;
@@ -166,7 +247,7 @@ static void checkGroupedRendering(){
         const auto& g=p.geometry();
         checkLayout(p);
         DeviceRows rows(p.order,cols);
-        for(int dpi:{96,120,144,168,192}){
+        for(int dpi:{74,96,120,144,168,192,355}){
             auto px=[&](int logical){return MulDiv(logical,dpi,96);};
             for(int missing=-1;missing<int(p.order.size());++missing){
                 auto saved=m.samples;
@@ -259,8 +340,14 @@ int main(){
             require(p.mask()==allSensors,"interleaved test covers every sensor");
         }
     }
-    checkFrameRendering();
-    checkGroupedRendering();
+    liveLanguageSwitch();
+    for(auto language:{Language::English,Language::Chinese}){
+        setLanguage(language);
+        checkFrameRendering();
+        checkStableAnchors();
+        checkGroupedRendering();
+    }
+    checkShadowSpans();
     p.spacing=1;
     p.frames={Fps1,FpsNow,Fps01,FpsAverage,FrameMs,LongestMs};
     require(p.frameCols()==3&&p.frameHeight()==60,"all frame metrics use two lines");
@@ -369,5 +456,5 @@ int main(){
     SelectObject(dc,original);
     DeleteObject(bmp);
     DeleteDC(dc);
-    std::puts("HUD: 3 spacing levels, stable device rows, 1-60 sensors, 2-4 columns, long labels, isolated missing values, 5 DPI levels, alpha, glyph heights, clipped repaints and GDI reuse passed.");
+    std::puts("HUD: live Chinese/English switch, 3 spacing levels, fixed captions and units, stable device rows, 1-60 sensors, 2-4 columns, isolated missing values, 7 DPI levels, alpha, sparse shadows, glyph heights, clipped repaints and GDI reuse passed.");
 }

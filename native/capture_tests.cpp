@@ -44,7 +44,27 @@ template<class F>void waitFor(F ready){
     std::puts("TIMEOUT");std::abort();
 }
 
+static void recoverOrphan(){
+    TraceIdentity local(4),other(5);
+    assert(local.name!=other.name&&!IsEqualGUID(local.guid,other.guid));
+    for(ULONG rc:{ERROR_SUCCESS,ERROR_ACCESS_DENIED,ERROR_ALREADY_EXISTS}){
+        for(bool ours:{false,true}){
+            int opens=0,queries=0,stops=0;
+            auto result=local.open([&]()->ULONG{return ++opens==1?rc:ERROR_SUCCESS;},
+                [&](EVENT_TRACE_PROPERTIES* p,ULONG code)->ULONG{
+                    if(code==EVENT_TRACE_CONTROL_QUERY){
+                        ++queries;p->Wnode.Guid=ours?local.guid:other.guid;p->LogFileMode=EVENT_TRACE_REAL_TIME_MODE;
+                    }else{assert(code==EVENT_TRACE_CONTROL_STOP);++stops;}
+                    return ERROR_SUCCESS;
+                });
+            bool retry=rc==ERROR_ALREADY_EXISTS&&ours;
+            assert(queries==int(rc==ERROR_ALREADY_EXISTS)&&stops==int(retry));
+            assert(opens==1+int(retry)&&result==(retry?0:rc));
+        }
+    }
+}
 int main(){
+    recoverOrphan();
     Discovery d;
     assert(!d.ready(2,nullptr,10)&&!d.ready(2,nullptr,230)&&d.ready(2,nullptr,360));
     d.reject(2,400);

@@ -49,6 +49,8 @@ public:
     CpuClock(const CpuClock&) = delete;
     CpuClock& operator=(const CpuClock&) = delete;
     ~CpuClock() { close(); }
+    bool primed() const noexcept { return primed_; }
+    void resetBaseline() noexcept { primed_ = false; }
 
     void close() noexcept {
         if (query_) PdhCloseQuery(query_);

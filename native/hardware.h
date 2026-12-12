@@ -13,6 +13,26 @@
 #include "zen_temperature.h"
 
 namespace fl {
+namespace hardware_detail {
+// Use WDDM, including render-only adapters on hybrid laptops. If enumeration
+// is inconclusive, let the driver decide. All returned handles must be closed.
+inline bool nvidiaPossible() noexcept {
+    D3DKMT_ADAPTERINFO adapters[32]{};
+    D3DKMT_ENUMADAPTERS2 list{};
+    list.NumAdapters = _countof(adapters);
+    list.pAdapters = adapters;
+    bool possible = D3DKMTEnumAdapters2(&list) < 0 || !list.NumAdapters ||
+                    list.NumAdapters > _countof(adapters);
+    for (const auto& item : adapters) if (item.hAdapter) {
+        D3DKMT_QUERY_DEVICE_IDS ids{};
+        if (!possible && (gpu_extra::query(item.hAdapter, KMTQAITYPE_PHYSICALADAPTERDEVICEIDS, ids) < 0 ||
+            !ids.DeviceIds.VendorID || ids.DeviceIds.VendorID == 0x10de)) possible = true;
+        D3DKMT_CLOSEADAPTER close{item.hAdapter};
+        D3DKMTCloseAdapter(&close);
+    }
+    return possible;
+}
+} // namespace hardware_detail
 
 // Only the sampling thread touches this object. No initialization overhead when
 // sensors are disabled. A failed NVML query does not affect Windows counters.
@@ -33,6 +53,8 @@ class Hardware {
     ReadFan fan_ = nullptr;
     bool initialized_ = false;
     ULONGLONG retryGpu_ = 0;
+    ULONGLONG nextAdapterCheck_ = 0;
+    bool nvidiaPossible_ = true;
     Afterburner ab_;
     HwInfo hwi_;
     CpuClock cpuClock_;
@@ -75,7 +97,10 @@ class Hardware {
         if (!n || n > MAX_PATH - sizeof(file) / sizeof(wchar_t)) return;
         std::memcpy(path + n, file, sizeof(file));
         nvml_ = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!nvml_) return;
+        if (!nvml_) {
+            if (GetLastError() == ERROR_MOD_NOT_FOUND) retryGpu_ = GetTickCount64() + 300000;
+            return;
+        }
         const auto init = symbol<Status>("nvmlInit_v2");
         shutdown_ = symbol<Status>("nvmlShutdown");
         const auto lookup = symbol<Device>("nvmlDeviceGetHandleByIndex_v2");
@@ -114,17 +139,50 @@ public:
     Hardware& operator=(const Hardware&) = delete;
     ~Hardware() { releaseGpu(); }
 
-    Samples sample(Mask mask) {
+    // Keep driver sessions alive across brief pauses, but never mix unmonitored
+    // time into usage, energy or effective-frequency averages.
+    void resetDeltas(Mask removed) {
+        if (removed & bit(CpuLoad)) oldTotal_ = oldIdle_ = 0;
+        if (removed & bit(CpuWatts)) meter_.resetBaseline();
+        if (removed & bit(CpuFreq)) cpuClock_.resetBaseline();
+        if (removed & (bit(CpuEff) | effectiveClocks)) pawn_.resetClocks();
+    }
+
+    // Return only counters that successfully established a new baseline. A
+    // follow-up read uses this path alone, preserving all unrelated readings.
+    Mask windowsDeltas(Samples& out, Mask mask) {
+        Mask warming = 0;
+        if (mask & bit(CpuLoad)) {
+            const bool cold = !oldTotal_;
+            const double percent = cpuPercent();
+            if (percent >= 0) out.data[CpuLoad] = {percent, Origin::Windows};
+            if (cold && oldTotal_) warming |= bit(CpuLoad);
+        }
+        if (mask & bit(CpuWatts)) {
+            const bool cold = !meter_.primed();
+            const double watts = meter_.sample();
+            if (watts >= 0) out.data[CpuWatts] = {watts, Origin::Energy};
+            if (cold && meter_.primed()) warming |= bit(CpuWatts);
+        }
+        if (mask & bit(CpuFreq)) {
+            const bool cold = !cpuClock_.primed();
+            const double mhz = cpuClock_.sample();
+            if (mhz > 0) out.data[CpuFreq] = {mhz, Origin::WindowsEstimate};
+            if (cold && cpuClock_.primed()) warming |= bit(CpuFreq);
+        }
+        return warming;
+    }
+
+    Samples sample(Mask mask, unsigned intervalMs=1000, Mask* warm=nullptr) {
         Samples out;
         constexpr Mask gpuBits=bit(GpuLoad)|bit(GpuTemp)|bit(GpuWatts)|bit(VramUsed)|bit(GpuFreq)|bit(VramFreq)|bit(FanSpeed);
         constexpr Mask abBits=bit(CpuFreq)|bit(CpuWatts)|bit(CpuTemp)|bit(CpuPeak)|bit(GpuVolts);
         constexpr Mask extra=bit(CpuVolts)|bit(SocVolts)|bit(CpuEff)|bit(RamFreq)|bit(RamHot)|
             bit(Dimm1)|bit(Dimm2)|bit(Dimm3)|bit(Dimm4)|bit(VramTemp);
         auto wanted=[&](SensorId id){return (mask&bit(id))!=0;};
-        if(wanted(CpuLoad)){
-            double percent=cpuPercent();
-            if(percent>=0)out.data[CpuLoad]={percent,Origin::Windows};
-        }
+        if(!wanted(CpuLoad))oldTotal_=oldIdle_=0;
+        if(!wanted(CpuWatts))meter_.close();
+        Mask warming=windowsDeltas(out,mask&(bit(CpuLoad)|bit(CpuWatts)));
         if(mask & (bit(RamLoad)|bit(RamUsed)|bit(RamFree))){
             MEMORYSTATUSEX ram{}; ram.dwLength=sizeof(ram);
             if(GlobalMemoryStatusEx(&ram)&&ram.ullTotalPhys&&ram.ullAvailPhys<=ram.ullTotalPhys){
@@ -134,14 +192,15 @@ public:
                 if(wanted(RamFree))out.data[RamFree]={double(ram.ullAvailPhys)/1073741824.0,Origin::Windows};
             }
         }
-        if(wanted(CpuWatts)){
-            const double watts=meter_.sample();
-            if(watts>=0)out.data[CpuWatts]={watts,Origin::Energy};
-        }else meter_.close();
         // Native providers first. No other monitor is required for these.
-        nvLive_.sample(out,mask);
+        if((mask&(gpuBits|bit(GpuVolts)|bit(VramTemp)))&&GetTickCount64()>=nextAdapterCheck_){
+            nvidiaPossible_=hardware_detail::nvidiaPossible();
+            // Cache a negative result, with an occasional check for hotplug.
+            nextAdapterCheck_=nvidiaPossible_?UINT64_MAX:GetTickCount64()+300000;
+        }
+        if(nvidiaPossible_)nvLive_.sample(out,mask);
         pawn_.cpu(out,mask);
-        pawn_.table(out,mask);
+        pawn_.table(out,mask,intervalMs);
         Mask fromAb=mask&abBits;
         for(int i=0;i<SensorCount;++i)if(out.data[i].valid())fromAb&=~bit(SensorId(i));
         if(fromAb)applyAfterburner(out,fromAb,ab_.sample());
@@ -151,9 +210,10 @@ public:
         // Prefer an already available SPD reading over a second bus transaction.
         pawn_.memory(out,mask);
         if(wanted(CpuFreq)&&!out.data[CpuFreq].valid()){
-            double mhz=cpuClock_.sample();
-            if(mhz>0)out.data[CpuFreq]={mhz,Origin::WindowsEstimate};
+            warming|=windowsDeltas(out,bit(CpuFreq));
         }else cpuClock_.close();
+        if(warm)*warm=warming;
+        if(!nvidiaPossible_)return out;
         bool needsGpu=(mask&gpuBits)||(wanted(VramTemp)&&!out.data[VramTemp].valid());
         if(needsGpu&&!device_&&GetTickCount64()>=retryGpu_){
             releaseGpu();

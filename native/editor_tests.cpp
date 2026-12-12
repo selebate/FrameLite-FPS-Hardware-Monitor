@@ -1,5 +1,6 @@
 #include "sensor_editor.h"
 #include "hardware.h"
+#include "chart_axis.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace fl;
@@ -7,6 +8,101 @@ static void check(bool ok,const char* label) {
     if(!ok){std::fprintf(stderr,"Failed: %s\n",label);std::exit(1);}
 }
 using E=SensorEditor;
+
+static void bilingualMetrics(const SensorPrefs& p){
+    E editor;
+    editor.begin(p);
+    Samples samples;
+    auto latin=[](std::wstring_view s){
+        return !s.empty()&&s.find_first_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")!=s.npos&&
+               std::none_of(s.begin(),s.end(),[](wchar_t c){return c>=0x3400&&c<=0x9fff;});
+    };
+    auto only=[&](const wchar_t* search,SensorId id){
+        editor.filter(search);
+        check(editor.matched==1&&editor.key(0)==FrameCount+int(id),"bilingual sensor search");
+    };
+    for(auto language:{Language::Chinese,Language::English}){
+        setLanguage(language);
+        only(L" vRaM    temperature",VramTemp);
+        only(L"显存 温度",VramTemp);
+        only(L"GPU memory clock",VramFreq);
+        only(L"RAM clock",RamFreq);
+        only(L"CPU power",CpuWatts);
+        only(L"核心 16 有效",EffectiveLast);
+        only(L"CPU core 16 effective clock",EffectiveLast);
+        only(L"Core 16 frequency",CoreLast);
+        only(L"cpu.usage",CpuLoad);
+        editor.filter(L"RAM");
+        check(editor.matched==GpuLoad-RamUsed,"RAM search excludes VRAM and frame time");
+        for(auto phrase:{L"内存温度",L"RAM temp"}){
+            editor.filter(phrase);
+            check(editor.matched==5&&editor.id(0)==RamHot&&editor.id(4)==Dimm4,"RAM temperature group");
+        }
+        editor.filter(L"1% Low");
+        check(editor.matched==1&&editor.key(0)==Fps1,"one percent excludes point-one percent");
+        editor.filter(L"0.1% Low");
+        check(editor.matched==1&&editor.key(0)==Fps01,"point-one percent");
+        for(int i=0;i<FrameCount;++i){
+            auto f=FrameId(i);
+            editor.filter(frameName(f));
+            check(std::find(editor.keys,editor.keys+editor.matched,i)!=editor.keys+editor.matched,"frame names searchable");
+            if(english())check(latin(frameName(f))&&latin(frameLabel(f)),"frame translated");
+        }
+        for(int i=0;i<SensorCount;++i){
+            auto id=SensorId(i);
+            editor.filter(sensorName(id));
+            check(std::find(editor.keys,editor.keys+editor.matched,FrameCount+i)!=editor.keys+editor.matched,"sensor names searchable");
+            if(english())check(latin(sensorName(id))&&latin(sensorShort(id))&&latin(samples.provider(id)),"sensor and fallback translated");
+        }
+        check(editor.draft.encode()==p.encode(),"search does not rewrite keys, order or settings");
+    }
+    samples.temperatureDenied=true;
+    check(latin(samples.provider(CpuTemp)),"English access hint");
+    samples.data[CpuFreq]={4123,Origin::WindowsEstimate};
+    check(latin(samples.provider(CpuFreq))&&samples.data[CpuFreq].display(CpuFreq)==L"≈ 4123 MHz","estimated source and unit");
+    setLanguage(Language::Chinese);
+    check(std::wstring_view(samples.provider(CpuTemp))==L"需管理员权限"&&
+          std::wstring_view(sensorName(VramTemp))==L"显存温度","Chinese labels restored");
+}
+
+static void chartScale(){
+    double bins[120]{};
+    ChartAxis axis;
+    auto scale=[&](double ms,uint64_t now,uint64_t session=1){
+        bins[79]=ms;
+        axis.update(bins,now,session);
+        return axis.limit(ms);
+    };
+    check(scale(16.67,0)==20&&scale(24.8,100)==40,"soft ceiling and immediate expansion");
+    check(scale(19.99,3200)==40&&scale(20.01,3300)==40,"no flapping across a tier boundary");
+    check(scale(17,3400)==40&&scale(17,5299)==40&&scale(17,5300)==20,"delayed contraction");
+    check(scale(44,5500)==50&&scale(89,5600)==100&&scale(161,5700)==200,"midrange bands");
+    check(scale(4294967.295,5800)==5000000,"full uint32 frame interval remains visible");
+    check(scale(10,5900,2)==20,"new capture forgets previous peak");
+    check(scale(420,6000,2)==500&&scale(0,6100,2)==20,"clear resets axis");
+}
+
+static void scrollBar(const SensorPrefs& p){
+    E e;e.begin(p);
+    const auto b=e.thumb();
+    check(b.h>0&&e.hit(b.x,b.y)==E::ScrollBar&&e.hit(E::track.x-1,b.y)==E::Left,"thumb separate from sensor");
+    check(!e.beginScrollBar(b.y+b.h-1)&&e.offset==0,"grab does not jump");
+    check(e.dragScrollBar(1000)&&!e.enabled(E::NextList),"thumb reaches final catalogue entry");
+    check(e.thumb().y+e.thumb().h==E::track.y+E::track.h,"thumb and track bottom coincide");
+    check(!e.beginScrollBar(e.thumb().y)&&e.dragScrollBar(-30)&&e.offset==0,"drag above top");
+    check(e.beginScrollBar(E::track.y+E::track.h/2)&&e.offset>0&&e.enabled(E::NextList),"track click seeks");
+    for(int group:{E::AllTab,E::CpuTab}){
+        e.change(group);
+        for(int i=0;i<=e.matched-E::Rows;++i){
+            e.scrollList(i-e.offset);
+            auto t=e.thumb();
+            check(!e.beginScrollBar(t.y)&&!e.beginScrollBar(t.y+t.h-1)&&e.offset==i,"all grip positions stable");
+        }
+    }
+    check(!e.changed(p)&&e.first==0,"list scroll preserves selection, order and preview");
+    e.change(E::FramesTab);
+    check(!e.thumb().h&&e.hit(b.x,b.y)==E::Left&&!e.dragScrollBar(500),"short catalogue has no scroll bar");
+}
 
 // Validate both ends of each hit rectangle, including the final partially
 // populated row. Moving to a new column count must not leave a stale slot.
@@ -150,6 +246,9 @@ static SensorPrefs allHardware(const SensorPrefs& p) {
 int main(int argc,char** argv) {
     SensorPrefs p;
     check(!p.enabled && p.order.size()==6,"legacy defaults");
+    chartScale();
+    bilingualMetrics(p);
+    scrollBar(p);
     frameChoices(p);
     catalogue(p);
     auto old=SensorPrefs::decode("[Hardware]\nEnabled=1\nColumns=3\nOrder=gpu.usage,gpu.temp,gpu.power,gpu.memory,cpu.usage,ram.used,cpu.clock\n");
@@ -211,7 +310,7 @@ int main(int argc,char** argv) {
     auto ram=hw.sample(bit(RamUsed)|bit(RamLoad));
     for(int i=0;i<SensorCount;++i)
         check(ram.data[i].valid()==(i==RamUsed||i==RamLoad),"selective sampling");
-    std::puts("Settings: search, 66-item catalogue, preview ranges, drag order, compact HUD, persistence and selected-only sampling passed.");
+    std::puts("Settings: bilingual labels, sources and search, 66-item catalogue, preview ranges, drag order, compact HUD, persistence and selected-only sampling passed.");
     if(argc==2&&std::string_view(argv[1])=="--live"){
         hw.sample(allSensors);Sleep(1150);
         auto s=hw.sample(allSensors);

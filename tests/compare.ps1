@@ -7,9 +7,9 @@ try {
         $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $flags = @('/nologo', '/platform:x64', '/codepage:65001', '/optimize+', '/warnaserror+',
             '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll')
-        & $csc @flags '/target:winexe' '/main:FrameLite.LegacyBench' '/out:build\legacy-bench.exe' 'src\*.cs' 'tests\Compare.cs'
+        & $csc @flags '/target:winexe' '/main:FrameLite.LegacyBench' '/out:build\legacy-bench.exe' 'tests\reference\*.cs' 'tests\Compare.cs'
         if ($LASTEXITCODE) { throw 'Failed to compile legacy benchmark' }
-        & $csc @flags '/target:exe' '/out:build\Probe.exe' 'tests\Probe.cs' 'src\Stats.cs' 'src\RecentFrameWindow.cs' 'src\RtssSource.cs'
+        & $csc @flags '/target:exe' '/out:build\Probe.exe' 'tests\Probe.cs' 'tests\reference\Stats.cs' 'tests\reference\RecentFrameWindow.cs' 'tests\reference\RtssSource.cs'
         if ($LASTEXITCODE) { throw 'Failed to compile D3D11 probe' }
         & $csc @flags '/target:exe' '/define:RUNNER' '/out:build\compare.exe' 'tests\Compare.cs'
         if ($LASTEXITCODE) { throw 'Failed to compile benchmark runner' }

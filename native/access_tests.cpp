@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <thread>
 
 using namespace fl;
 
@@ -41,10 +42,10 @@ static void startupDecisions(){
         Text cmd=Text(L"\"C:\\Sample Path\\FrameLite.exe\" ")+childArgs(standalone);
         int argc=0;
         auto argv=CommandLineToArgvW(cmd.c_str(),&argc);
-        check(argv&&argc==(standalone?3:2),"only whitelisted child options");
+        check(argv&&argc==(standalone?4:3),"only whitelisted child options");
         auto child=parse(argc,argv);
         LocalFree(argv);
-        check(child.noElevate&&child.standalone==standalone,"handoff marker and source preserved");
+        check(child.noElevate&&child.handoff&&child.standalone==standalone,"handoff marker and source preserved");
         check(begin(child,false,accepted).state==State::Standard&&calls==1,"marker prevents loop, grants nothing");
         check(begin(child,true,accepted).state==State::Full&&calls==1,"child trusts actual token");
         for(DWORD failure:{DWORD(ERROR_CANCELLED),DWORD(ERROR_ACCESS_DENIED),DWORD(ERROR_FILE_NOT_FOUND)}){
@@ -55,6 +56,33 @@ static void startupDecisions(){
             check(failed.state==State::Standard&&failed.error==failure&&calls==1,"cancel/error continues locally once");
         }
     }
+}
+
+static void singleInstance(){
+    using startup::Instance;
+    auto name=fmt(L"Local\\FrameLite.Test.%lu",GetCurrentProcessId());
+    std::thread next;
+    {
+        Instance first;
+        check(!first.acquire(false,name.c_str()),"first launch");
+        std::thread second([&]{
+            Instance duplicate;
+            check(duplicate.acquire(false,name.c_str())==ERROR_ALREADY_EXISTS,"duplicate blocked before consent");
+        });
+        second.join();
+        next=std::thread([&]{
+            Instance child;
+            check(!child.acquire(true,name.c_str()),"handoff acquired after shutdown");
+        });
+        Sleep(30);
+    }
+    next.join();
+    HANDLE abandoned=nullptr;
+    std::thread crashed([&]{abandoned=CreateMutexW(nullptr,TRUE,name.c_str());});
+    crashed.join();
+    Instance replacement;
+    check(abandoned&&!replacement.acquire(false,name.c_str()),"abandoned owner recovered");
+    CloseHandle(abandoned);
 }
 
 static int hitCenter(const Model& m,Box box){
@@ -171,6 +199,6 @@ static void frameSources(){
 }
 
 int main(){
-    startupDecisions();projectedSensors();pagesAndMasks();frameSources();
+    startupDecisions();singleInstance();projectedSensors();pagesAndMasks();frameSources();
     std::puts("Access: simulated startup consent, retry isolation, sensor visibility, HUD, hit targets, paging, ETW/RTSS and settings passed.");
 }

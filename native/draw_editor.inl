@@ -1,11 +1,31 @@
-// The landscape is painted only inside the editor. The game window uses the
-// independent compact renderer and never paints any of this scenery.
-void scenery(bool stylePage=false){
+// The editor and appearance pages crop different portions of the same scene.
+// Keep one bitmap while the editor is open. Polling and hovering just blit it.
+struct LandscapeCache {
+    HDC dc=nullptr;
+    HBITMAP bitmap=nullptr;
+    HGDIOBJ old=nullptr;
+    LandscapeCache()=default;
+    LandscapeCache(const LandscapeCache&)=delete;
+    LandscapeCache& operator=(const LandscapeCache&)=delete;
+    ~LandscapeCache(){clear();}
+    void clear(){
+        if(!dc)return;
+        if(old&&old!=HGDI_ERROR)SelectObject(dc,old);
+        if(bitmap)DeleteObject(bitmap);
+        DeleteDC(dc);
+        dc=nullptr;bitmap=nullptr;old=nullptr;
+    }
+    bool create(HDC target,int w,int h){
+        dc=CreateCompatibleDC(target);
+        if(!dc)return false;
+        bitmap=CreateCompatibleBitmap(target,w,h);
+        if(bitmap)old=SelectObject(dc,bitmap);
+        if(!old||old==HGDI_ERROR){clear();return false;}
+        return true;
+    }
+} landscape_;
+void drawLandscape(){
     const auto b=previewBox;
-    auto area=bounds(stylePage?HudControls::scene:b);
-    int save=SaveDC(dc_);
-    IntersectClipRect(dc_,area.left,area.top,area.right,area.bottom);
-    if(stylePage)OffsetViewportOrgEx(dc_,s(HudControls::scene.x)-s(b.x),s(HudControls::scene.y)-s(b.y),nullptr);
     for(int i=0;i<b.h+5;++i){
         int t=std::min(167,i);
         rect(b.x,b.y+i,b.w,1,RGB(38+197*t/167,70+119*t/167,103+53*t/167));
@@ -36,6 +56,26 @@ void scenery(bool stylePage=false){
         int h=12+(j*37+j*j*13)%29;
         land(RGB(13,43,55),{{x,y-h},{x-6,y-5},{x-3,y-8},{x-10,y+10},{x+10,y+10},{x+4,y-7},{x+6,y-5}});
     }
+}
+void scenery(bool stylePage=false){
+    const auto base=bounds(previewBox),style=bounds(HudControls::scene);
+    const auto& area=stylePage?style:base;
+    if(!landscape_.dc&&landscape_.create(dc_,base.right-base.left,style.bottom-style.top)){
+        if(SetViewportOrgEx(landscape_.dc,-base.left,-base.top,nullptr)){
+            std::swap(dc_,landscape_.dc);
+            drawLandscape();
+            std::swap(dc_,landscape_.dc);
+            if(!SetViewportOrgEx(landscape_.dc,0,0,nullptr))landscape_.clear();
+        }else landscape_.clear();
+    }
+    if(landscape_.dc&&BitBlt(dc_,area.left,area.top,area.right-area.left,area.bottom-area.top,
+                              landscape_.dc,0,0,SRCCOPY))return;
+    // GDI resource exhaustion must not leave the preview unpainted.
+    int save=SaveDC(dc_);
+    if(!save)return;
+    IntersectClipRect(dc_,area.left,area.top,area.right,area.bottom);
+    if(stylePage)OffsetViewportOrgEx(dc_,style.left-base.left,style.top-base.top,nullptr);
+    drawLandscape();
     RestoreDC(dc_,save);
 }
 #include "draw_style.inl"
@@ -53,8 +93,8 @@ void drawEditor(const Model& m){
     };
     rect(0,60,W,H-60,bg);
     editorTitle(e);
-    button(E::Defaults,L"恢复默认布局");
-    text(L"硬件监控",752,78,80,34,13,hot(E::Hardware)?accent:ink);
+    button(E::Defaults,tr(L"恢复默认布局",L"Reset layout"));
+    text(tr(L"硬件监控",L"Hardware"),752,78,80,34,13,hot(E::Hardware)?accent:ink);
     toggle(832,86,d.enabled);
     if(visible({24,136,310,486})){
         roundBox(24,136,310,486,10,bg,line);
@@ -63,16 +103,19 @@ void drawEditor(const Model& m){
         if(!e.query.empty()){
             if(hot(E::ClearSearch))roundBox(208,148,28,29,6,panel);
             text(L"\uE711",208,148,28,29,12,hot(E::ClearSearch)?ink:muted,3,DT_CENTER);
-        }
+        }else text(searchCue(),68,153,137,21,13,muted);
         button(E::PrevList,L"↑");button(E::NextList,L"↓");
-        static const wchar_t* labels[]={L"CPU",L"内存",L"显卡",L"帧率",L"全部",L"已选"};
+        const wchar_t* labels[]={L"CPU",tr(L"内存",L"RAM"),tr(L"显卡",L"GPU"),
+            tr(L"帧率",L"FPS"),tr(L"全部",L"All"),tr(L"已选",L"Selected")};
         for(int i=0;i<=E::SelectedTab;++i){
             auto b=e.box(i);
             if(i==e.group||hot(i))roundBox(b.x,b.y,b.w,b.h,6,i==e.group?pale:panel);
-            text(labels[i],b.x,b.y,b.w,b.h,12,i==e.group?accent:muted,i==e.group?1:0,DT_CENTER);
+            text(labels[i],b.x,b.y,b.w,b.h,english()&&i==E::SelectedTab?11:12,i==e.group?accent:muted,i==e.group?1:0,DT_CENTER);
         }
         rect(25,216,308,1,line);
-        if(!e.matched)text(e.group==E::SelectedTab?L"还没有已选项目，点「全部」添加。":L"没有匹配项，请换一个关键词。",30,235,298,45,13,muted,0,DT_CENTER);
+        if(!e.matched)text(e.group==E::SelectedTab?
+            tr(L"还没有已选项目，点「全部」添加。",L"Select metrics in the All tab."):
+            tr(L"没有匹配项，请换一个关键词。",L"No matches. Try another keyword."),30,235,298,45,13,muted,0,DT_CENTER);
         for(int j=0;j<e.available();++j){
             auto b=e.box(E::Left+j);
             if(!visible(b))continue;
@@ -86,18 +129,20 @@ void drawEditor(const Model& m){
             if(selected)rect(b.x,b.y+4,3,b.h-8,accent);
             roundBox(39,b.y+10,16,16,4,on?accent:bg,on?accent:RGB(164,180,194));
             if(on)text(L"\uE73E",39,b.y+9,16,18,12,bg,3,DT_CENTER);
-            text(isFrame?frameDefs[k].title:definitions[id].name,66,b.y,142,b.h,13,selected?accent:ink,selected?1:0);
-            text(v,209,b.y,106,b.h,12,!isFrame&&!m.samples.data[id].valid()?RGB(139,101,51):muted,0,DT_RIGHT);
+            const int split=english()?220:209;
+            text(isFrame?frameName(FrameId(k)):sensorName(id),66,b.y,split-67,b.h,13,selected?accent:ink,selected?1:0);
+            text(v,split,b.y,315-split,b.h,12,!isFrame&&!m.samples.data[id].valid()?RGB(139,101,51):muted,0,DT_RIGHT);
         }
         if(e.matched>E::Rows){
-            int h=E::Rows*396/e.matched;
-            roundBox(326,218+(396-h)*e.offset/(e.matched-E::Rows),4,h,2,RGB(175,191,202));
+            auto b=e.thumb();
+            if(hot(E::ScrollBar))roundBox(b.x,E::track.y,b.w,E::track.h,2,panel);
+            roundBox(b.x,b.y,b.w,b.h,2,hot(E::ScrollBar)?accent:RGB(157,178,192));
         }
     }
     if(visible(previewBox)){
         scenery();
-        text(L"拖动调整顺序",367,141,125,33,13,bg,1);
-        text(fmt(L"%d px   ·   透明度 %d%%",d.style.size,d.style.transparency),485,141,285,33,12,bg,0,DT_RIGHT);
+        text(tr(L"拖动调整顺序",L"Drag to reorder"),367,141,125,33,13,bg,1);
+        text(fmt(tr(L"%d px   ·   透明度 %d%%",L"%d px   ·   %d%% transparent"),d.style.size,d.style.transparency),485,141,285,33,12,bg,0,DT_RIGHT);
         if(d.hasHardware()&&e.lastRow()>0){
             button(E::PrevPage,L"↑");button(E::NextPage,L"↓");
         }
@@ -107,8 +152,8 @@ void drawEditor(const Model& m){
             if(!d.frames.empty()&&e.shown()&&d.style.transparency<75)rect(417,e.hwTop()-4,434,1,gridLine);
         }else{
             roundBox(410,217,411,87,8,dark);
-            text(L"悬浮窗将隐藏",410,227,411,34,16,bg,1,DT_CENTER);
-            text(L"请选择帧率或硬件指标",410,261,411,26,13,soft,0,DT_CENTER);
+            text(tr(L"悬浮窗将隐藏",L"The overlay will be hidden"),410,227,411,34,16,bg,1,DT_CENTER);
+            text(tr(L"请选择帧率或硬件指标",L"Select FPS or hardware metrics to show."),410,261,411,26,13,soft,0,DT_CENTER);
         }
         auto tile=[&](int i,const Text& title,const Text& number,COLORREF c,bool frame){
             auto b=e.box(i);
@@ -124,11 +169,12 @@ void drawEditor(const Model& m){
             }
             int sz=13;
             const int margin=8;
-            if(b.w<116&&(title.size()>3||number.size()>8)){
+            if(b.w<116&&(english()||title.size()>3||number.size()>8)){
                 text(title,b.x+margin,b.y,b.w-2*margin,b.h/2,10,d.style.label);
                 text(number,b.x+margin,b.y+b.h/2-1,b.w-2*margin,b.h/2+1,11,c,2,DT_RIGHT);
             }else{
                 int left=frame?std::min(66,b.w/2):std::min(58,14+11*int(title.size()));
+                if(english()&&!frame)left=title.size()>7?65:title.size()>5?50:43;
                 text(title,b.x+margin,b.y,left-margin,b.h,frame?12:11,d.style.label);
                 text(number,b.x+left,b.y,b.w-left-margin,b.h,number.size()>7?12:sz,c,2,DT_RIGHT);
             }
@@ -151,37 +197,39 @@ void drawEditor(const Model& m){
         }
     }
     if(e.slot()>=0){
-        Text title=e.frame?frameDefs[d.frames[e.active]].title:definitions[e.layout.items[e.active]].name;
+        Text title=e.frame?frameName(d.frames[e.active]):sensorName(e.layout.items[e.active]);
         text(title,360,416,155,41,13,ink,1);
-        text(e.frame?Text(L"帧率"):Text(m.samples.provider(e.layout.items[e.active])),505,416,111,41,12,muted,0,DT_RIGHT);
-    }else text(L"选择预览中的读数即可调整顺序",360,416,260,41,13,muted);
+        text(e.frame?tr(L"帧率",L"FPS"):m.samples.provider(e.layout.items[e.active]),505,416,111,41,12,muted,0,DT_RIGHT);
+    }else text(tr(L"选择预览中的读数即可调整顺序",L"Select a preview metric to move it."),360,416,260,41,13,muted);
     bool crossUp=!e.frame&&e.enabled(E::Up)&&deviceOf(e.layout.items[e.active])!=deviceOf(e.layout.items[e.active-1]);
     bool crossDown=!e.frame&&e.enabled(E::Down)&&deviceOf(e.layout.items[e.active])!=deviceOf(e.layout.items[e.active+1]);
-    button(E::Up,crossUp?L"整组上移":L"前移");
-    button(E::Down,crossDown?L"整组下移":L"后移");
-    button(E::Remove,L"移除",false,danger);
+    button(E::Up,crossUp?tr(L"整组上移",L"Group ↑"):tr(L"前移",L"Up"));
+    button(E::Down,crossDown?tr(L"整组下移",L"Group ↓"):tr(L"后移",L"Down"));
+    button(E::Remove,tr(L"移除",L"Remove"),false,danger);
     roundBox(352,464,524,127,10,bg,line);
     rect(367,527,494,1,line);
-    text(L"读数间距",370,473,157,24,14,ink,1);
-    text(L"调整行距和列间留白",370,496,222,19,12,muted);
-    text(L"硬件列数",370,534,172,24,14,ink,1);
-    text(L"同一设备超出列数后换行",370,557,238,20,12,muted);
+    text(tr(L"读数间距",L"Spacing"),370,473,157,24,14,ink,1);
+    text(tr(L"调整行距和列间留白",L"Space between rows and columns"),370,496,222,19,12,muted);
+    text(tr(L"硬件列数",L"Hardware columns"),370,534,172,24,14,ink,1);
+    text(tr(L"同一设备超出列数后换行",L"Extra metrics wrap within each device."),370,557,238,20,12,muted);
     for(int group=0;group<2;++group){
         int start=group?E::Two:E::Compact;
-        constexpr const wchar_t* labels[]={L"紧凑",L"标准",L"宽松"};
         roundBox(624,group?538:477,241,40,8,panel);
         for(int j=0;j<3;++j){
             auto b=e.box(start+j);
             bool selected=j==(group?d.columns-2:d.spacing);
             if(selected||hot(start+j))roundBox(b.x,b.y,b.w,b.h,6,selected?bg:pale,selected?line:CLR_INVALID);
-            text(group?fmt(L"%d 列",j+2):Text(labels[j]),b.x,b.y,b.w,b.h,13,
+            text(group?fmt(tr(L"%d 列",L"%d cols"),j+2):Text(HudControls::spacingLabel(j)),b.x,b.y,b.w,b.h,13,
                 selected||hot(start+j)?accent:muted,selected?1:0,DT_CENTER);
         }
     }
-    text(fmt(L"帧率 %zu 项   ·   硬件 %zu 项",d.frames.size(),d.order.size()),360,595,231,34,12,muted);
-    text(!m.overlay?L"游戏内显示已关闭":!d.enabled?L"硬件监控已关闭":L"拖到其他设备可移动整组",588,595,278,34,12,muted,0,DT_RIGHT);
+    text(fmt(tr(L"帧率 %zu 项   ·   硬件 %zu 项",L"FPS %zu   ·   Hardware %zu"),d.frames.size(),d.order.size()),360,595,231,34,12,muted);
+    text(!m.overlay?tr(L"游戏内显示已关闭",L"Overlay off"):!d.enabled?tr(L"硬件监控已关闭",L"Hardware monitoring off"):
+        tr(L"拖到其他设备可移动整组",L"Drag to another device to move the group."),588,595,278,34,12,muted,0,DT_RIGHT);
     rect(24,632,852,1,line);
-    button(E::Help,L"数据源帮助");button(E::Clear,e.frame?L"清空帧率":L"清空硬件");
-    text(e.changed(m.prefs)?L"尚未应用，可继续调整或取消修改。":L"应用后将同步更新概览和游戏内显示。",244,644,376,36,12,muted);
-    button(E::Cancel,L"取消");button(E::Enable,L"应用更改",true);
+    button(E::Help,tr(L"数据源帮助",L"Sources"));
+    button(E::Clear,e.frame?tr(L"清空帧率",L"Clear FPS"):tr(L"清空硬件",L"Clear sensors"));
+    text(e.changed(m.prefs)?tr(L"尚未应用，可继续调整或取消修改。",L"Unsaved changes. Apply to save or cancel to discard."):
+        tr(L"应用后将同步更新概览和游戏内显示。",L"Changes apply to both the overview and the overlay."),244,644,376,36,12,muted);
+    button(E::Cancel,tr(L"取消",L"Cancel"));button(E::Enable,tr(L"应用更改",L"Apply"),true);
 }

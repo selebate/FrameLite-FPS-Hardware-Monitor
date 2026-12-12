@@ -1,4 +1,9 @@
-FrameLite  |  Windows x64  |  中文预览版
+FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64
+
+简体中文  ·  English below
+
+首次启动时，Windows 显示语言为中文则使用简体中文，其余使用英语。
+点窗口顶部的 English 或简体中文可即时切换主窗口和浮窗语言，程序会保存选择并继续采集。
 
 程序未签名，请先确认来源并核对运行包的 SHA-256，再启动或授权。
 
@@ -8,14 +13,36 @@ FrameLite  |  Windows x64  |  中文预览版
 4. 保留“自动识别”和“游戏内显示”，进入游戏。若未识别，点“手动选择游戏”，选择实际渲染画面的进程。
 
 本次不想申请权限，可运行 FrameLite.exe --no-elevate。
-普通权限下如已有 ETW 权限或可用的 RTSS，仍可查看帧率。需要重试时，先导出记录、停止监控，再到“采集设置 → 采集权限”操作。
+普通权限下如已有 ETW 权限或可用的 RTSS，仍可查看帧率。需要重试时，先停止监控、导出记录，再到“采集设置 → 采集权限”操作。
 
 只看帧率不需要另外安装驱动、Afterburner、RTSS 或 PawnIO。
 悬浮窗可点穿，请在“悬浮窗 → 外观与位置”中拖动预览来定位。
-首次启动默认关闭硬件监控。在“悬浮窗 → 显示项目”内勾选、排序并应用即可查看硬件数据。
+首次启动默认关闭硬件监控。在“悬浮窗 → 显示项目”中用中文或英文搜索指标，勾选、排序并应用即可查看硬件数据。
 没有帧率时，仍可查看可用硬件读数。可用项目取决于硬件、驱动和权限。
 两项 Low 使用最近 1 秒的帧间隔。在这一秒内不足 200 个间隔时，两项往往相同。
 内置路径统计应用提交帧，不保证包括帧生成产生的全部显示帧。
 
-配置保存在同目录 FrameLite.ini。导出数据位于 reports 文件夹。退出前请先导出需要保留的记录。
+重复启动会尝试唤回已有窗口。配置保存在同目录 FrameLite.ini。
+关闭时可选“导出并退出”。reports 文件夹中会保存逐帧 CSV 和同名 JSON，包含游戏进程、采集源和记录窗口等信息。
+程序只保留当前和上一段的窗口数据。多轮测试时请及时导出，强制结束可能丢失记录。
 详细用法见 docs/USAGE.md，第三方许可见 THIRD_PARTY_NOTICES.md。
+
+English · Quick start
+
+FrameLite starts in Simplified Chinese if Windows uses a Chinese display language. All other systems start in English.
+Click English or 简体中文 at the top of the window to switch the app and HUD. FrameLite remembers your choice and keeps recording.
+
+The executable is unsigned. Verify the package source and matching SHA-256 checksum before running it or granting administrator access.
+
+1. Extract the entire ZIP to a writable local folder. Keep the vendor folder beside FrameLite.exe.
+2. Open FrameLite.exe. If Windows asks for administrator access, approve it to enable all selected metrics or cancel to see only available readings. To skip the prompt, run FrameLite.exe --no-elevate.
+3. Leave Auto and In-game HUD on. Start your game in borderless windowed mode. If detection fails, choose Select game and pick the rendering process.
+4. Hardware monitoring is off by default. Open Overlay → Metrics, search in English or Chinese, select sensors and choose Apply. To move the click-through HUD, drag it inside Overlay → Appearance.
+
+The built-in FPS collector uses Windows ETW. Some systems require administrator access. You can also use an existing RTSS session. Without a frame source, you can still view available hardware readings.
+Both lows use the last second of frame intervals. Below 200 intervals they use the same slowest frame. Application submissions may omit generated frames.
+
+Select Stop and Export CSV to save a run, or choose Export and exit when closing. The reports folder holds CSV files and matching JSON metadata with the game process, capture source and recording window.
+FrameLite keeps only the current and previous recordings within their time windows. Export between runs. Settings are saved in FrameLite.ini.
+
+See docs/USAGE.en.md for details and THIRD_PARTY_NOTICES.md for third-party licenses.

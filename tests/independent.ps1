@@ -8,7 +8,7 @@ try {
     if (!$Run) {
         & .\native\compile.ps1 -Bench -Output build\independent-test.exe
         $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-        & $csc /nologo /platform:x64 /codepage:65001 /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll /target:exe /out:build\FrameProbe.exe tests\Probe.cs src\Stats.cs src\RecentFrameWindow.cs src\RtssSource.cs
+        & $csc /nologo /platform:x64 /codepage:65001 /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll /target:exe /out:build\FrameProbe.exe tests\Probe.cs tests\reference\Stats.cs tests\reference\RecentFrameWindow.cs tests\reference\RtssSource.cs
         if ($LASTEXITCODE) {throw 'Failed to build D3D11 probe'}
         return
     }

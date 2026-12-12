@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cassert>
 using namespace fl;
-int main(){
+static void renderLanguage(Language language){
+    setLanguage(language);
     Model m;
+    m.prefs.language=language;
     View view;
     m.duration=522;m.pid=123;m.name=L"ApexDrive.exe";m.r.game={248,248,164,132,4.03};
     m.r.worstMs=24.8;m.r.average=239.6;m.r.count=28752;m.r.seconds=120;m.r.stale=false;
@@ -31,7 +33,7 @@ int main(){
     for(int dpi:{96,144}){
         view.dpi(dpi);
         auto paint=[&](const wchar_t* name,bool hud=false){
-            bool ok=saveTestView(fmt(L"design-%s-%d.bmp",name,dpi).c_str(),view,m,hud);assert(ok);
+            bool ok=saveTestView(fmt(L"design-%s%s-%d.bmp",english()?L"en-":L"",name,dpi).c_str(),view,m,hud);assert(ok);
         };
         m.prefs=sample;m.editor.open=false;
         paint(L"home");
@@ -49,10 +51,14 @@ int main(){
         auto values=m.samples;auto status=m.status;
         m.limited=true;m.needAccess=true;m.fallback=true;
         m.samples.data[CpuTemp]={};m.samples.data[CpuVolts]={};
-        m.status=L"正在尝试已运行的 RTSS。也可手动选择游戏，仅显示可用的硬件数据。";
+        m.status=Notice{L"正在尝试已运行的 RTSS。也可手动选择游戏，仅显示可用的硬件数据。",L"Trying RTSS if it is running. You can also select a game to see available sensors only."};
         m.refreshOutput(true);paint(L"limited");
         m.pid=123;m.name=L"ApexDrive.exe";m.r=reading;m.refreshOutput();
         paint(L"limited-data");
         m.limited=false;m.needAccess=false;m.fallback=false;m.status=status;m.samples=values;
     }
+}
+int main(){
+    renderLanguage(Language::Chinese);
+    renderLanguage(Language::English);
 }

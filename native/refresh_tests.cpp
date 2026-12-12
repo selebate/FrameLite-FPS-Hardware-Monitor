@@ -10,6 +10,20 @@ int main(){
         "Order=gpu.usage,gpu.temp,gpu.power,gpu.memory,cpu.usage,ram.used,cpu.clock,gpu.clock,gpu.fan,cpu.power\r\n"
         "\r\n[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01\r\n";
     SensorPrefs initial=SensorPrefs::decode(old);
+    assert(languageFor(0x0404)==Language::Chinese&&languageFor(0x0804)==Language::Chinese);
+    assert(languageFor(0x0c04)==Language::Chinese&&languageFor(0x0409)==Language::English);
+    assert(languageFor(0x0411)==Language::English&&initial.language==defaultLanguage());
+    assert(SensorPrefs::decode(old+"Language=xx\n").language==defaultLanguage());
+    for(auto lang:{Language::English,Language::Chinese}){
+        auto copy=initial;copy.language=lang;
+        auto loaded=SensorPrefs::decode(copy.encode());
+        assert(loaded.language==lang&&loaded.encode()==copy.encode());
+        loaded.language=initial.language;
+        assert(loaded.encode()==initial.encode());
+    }
+    Notice message{L"显示 %lu ms · 采样 %lu ms",L"Display %lu ms · Sensors %lu ms",375,1750};
+    setLanguage(Language::English);assert(message.text()==L"Display 375 ms · Sensors 1750 ms");
+    setLanguage(Language::Chinese);assert(message.text()==L"显示 375 ms · 采样 1750 ms");
     assert(initial.order.size()==10&&initial.frames.size()==3&&initial.enabled);
     assert(initial.refresh.display()==1000&&initial.refresh.hardwareMs==1000);
     assert(initial.source==0&&initial.period==1);

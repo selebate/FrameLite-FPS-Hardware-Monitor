@@ -53,6 +53,7 @@ class Stats {
     size_t maxAt_=0,maxEnd_=0;
 
     static int rate(uint64_t sum, size_t n) {
+        if(!sum)return 0;
         // floor(1,000,000 / mean_us + 0.5), including true zero on very long frames.
         return static_cast<int>((second * n + sum / 2) / sum);
     }
@@ -142,6 +143,11 @@ public:
     }
 
     bool hasFrames()const{return total_!=0;}
+    // A completed export only covers the intervals present in its snapshot.
+    // Trimming the window removes rows, it cannot create unexported ones.
+    uint64_t revision()const{return revision_;}
+    bool dirty()const{return hasFrames()&&saved_!=revision_;}
+    void markSaved(uint64_t revision){if(revision==revision_)saved_=revision;}
     void setWindow(int seconds){
         window_=second*static_cast<uint64_t>((std::max)(1,seconds));
         while(total_&&total_-data_[start_]>=window_)total_-=data_[start_++];
@@ -161,6 +167,7 @@ public:
 
     void add(uint32_t us) {
         if (!us) return;
+        ++revision_;
         if (data_.size() == data_.capacity()) {
             const size_t gone = (std::min)(start_, tickRange_.first);
             if (gone >= data_.size() / 4 && gone) {
@@ -212,6 +219,8 @@ public:
     std::vector<uint32_t> frames() const {
         return {data_.cbegin() + start_, data_.cend()};
     }
+private:
+    uint64_t revision_=0,saved_=0;
 };
 
 } // namespace fl

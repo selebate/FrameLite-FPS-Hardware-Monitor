@@ -4,6 +4,15 @@
 int main(int argc,char**){
     double t=-1;
     using Z=fl::ZenTemperature;
+    const auto lib=fl::pawn_detail::libraryPath();
+    const std::wstring suffix=L"\\PawnIO\\PawnIOLib.dll";
+    assert(lib.size()>suffix.size()&&lib.compare(lib.size()-suffix.size(),suffix.size(),suffix)==0);
+    assert(lib[1]==L':'&&lib[2]==L'\\');
+    using fl::pawn_detail::tableDue;
+    assert(tableDue(100,0,250)&&!tableDue(1050,1000,250));
+    assert(tableDue(1240,1000,250)&&!tableDue(1240,1000,500));
+    assert(tableDue(1490,1000,500)&&!tableDue(1490,1000,1000));
+    assert(tableDue(1990,1000,1000)&&tableDue(11000,1000,10000));
     assert(!Z::decode(0,t)&&!Z::decode(0xffffffff,t));
     assert(Z::decode(320ull<<21,t)&&t==40.0);
     assert(Z::decode((712ull<<21)|0x80000,t)&&t==40.0);

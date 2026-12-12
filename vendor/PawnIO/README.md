@@ -5,7 +5,7 @@
 ## 适用范围
 
 - 直读路径要求 AMD Family 1Ah、Model 44h，开发验证设备为 Ryzen 9 9950X3D。仅 CPU 名称相近不足以确认兼容。
-- 系统需要自行安装的 [PawnIO](https://pawnio.eu/)，以及读取设备所需的权限。当前只接受 `C:\Program Files\PawnIO\PawnIOLib.dll` 中与下面哈希一致的 x64 系统库。在其他版本或路径上，程序会放弃该路径，保留可用的其他数据源。
+- 系统需要自行安装的 [PawnIO](https://pawnio.eu/)，以及读取设备所需的权限。程序从 Windows 的 x64 Program Files 已知文件夹定位 `PawnIO\PawnIOLib.dll`，仅加载与下表哈希一致的系统库。其他版本或自定义安装目录会跳过此来源，保留可用的其他数据源。
 - AMDFamily17 用于 CPU、CCD 温度及频率。RyzenSMU 只解析已匹配版本的电源管理遥测表。部分字段只经过模拟测试。SmbusPIIX4 用于指定 AMD 控制器和 DDR5 SPD5118 温度读取。FrameLite 不安装驱动，不提供写入 SPD 或调整频率、电压的选项。
 - 模块缺失、哈希不一致、权限不足时，对应传感器可能不可用，帧率不依赖这些模块。不建议更改完整性检查、关闭系统保护或随意替换 DLL。
 

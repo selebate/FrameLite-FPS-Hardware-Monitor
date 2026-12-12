@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <shlobj.h>
 #include <bcrypt.h>
 #include <intrin.h>
 #include <cstdint>
@@ -10,7 +11,28 @@
 #include "zen_clocks.h"
 #include "spd_temperature.h"
 
+#pragma comment(lib, "uuid.lib")
+
 namespace fl {
+namespace pawn_detail {
+inline std::wstring libraryPath() {
+    PWSTR root = nullptr;
+    // FrameLite is x64. Resolve the installed system folder, never PATH or
+    // an application-supplied override, even when Program Files was relocated.
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &root))) return {};
+    std::wstring path(root);
+    CoTaskMemFree(root);
+    return path.empty() ? path : path + L"\\PawnIO\\PawnIOLib.dll";
+}
+
+// Full hardware polls already follow the selected interval. Debounce extra
+// mask changes from the editor. Leave room for scheduler and tick jitter so a
+// 250/500/1000 ms poll does not routinely reuse the previous interval.
+inline bool tableDue(uint64_t now, uint64_t lastStart, unsigned period) {
+    const auto gate = std::clamp(period, 250u, 1000u);
+    return !lastStart || now - lastStart >= gate - 32u;
+}
+} // namespace pawn_detail
 
 // Fixed sensors on AMD Granite Ridge. The device must
 // already be available. No driver installation or service configuration.
@@ -87,11 +109,12 @@ class ZenTemperature {
         if(!ok)return false;
         // Only load the checked, installed x64 library. Never search the working directory.
         stage_="library";
-        constexpr auto lib=L"C:\\Program Files\\PawnIO\\PawnIOLib.dll";
-        f=CreateFileW(lib,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        const auto lib=pawn_detail::libraryPath();
+        if(lib.empty())return false;
+        f=CreateFileW(lib.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         if(f==INVALID_HANDLE_VALUE)return false;
         if(verify(f,"D71F62627D66983BB9F5B1C269F27BCD8C1B8A46E794377A6330F84C198F4443",libraryFile))
-            library_=LoadLibraryExW(lib,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            library_=LoadLibraryExW(lib.c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         CloseHandle(f);
         if(!library_)return false;
         auto open=reinterpret_cast<Open>(GetProcAddress(library_,"pawnio_open"));
@@ -258,9 +281,10 @@ class PawnSensors {
     Z cpu_,ram_{Z::Module::Memory},smu_{Z::Module::PowerTable};
     ZenClocks clocks_;
     SpdTemperature dimms_;
-    uint64_t nextTable_=0;
+    uint64_t tableStart_=0,retryTable_=0;
     double soc_=0,mem_=0,vcore_=0;
 public:
+    void resetClocks(){clocks_.clear();}
     void cpu(Samples& out,Mask mask){
         if(!(mask&(zenTemperatureBits|coreBits))){
             clocks_.clear();cpu_.close();return;
@@ -295,15 +319,16 @@ public:
         if(ram_.status()==E_ACCESSDENIED)out.temperatureDenied=true;
         out.busStatus=ram_.status();
     }
-    void table(Samples& out,Mask mask){
+    void table(Samples& out,Mask mask,unsigned intervalMs=1000){
         if(!(mask&(bit(CpuVolts)|bit(SocVolts)|bit(RamFreq)))){
-            smu_.close();nextTable_=0;soc_=mem_=vcore_=0;return;
+            smu_.close();tableStart_=retryTable_=0;soc_=mem_=vcore_=0;return;
         }
         auto now=GetTickCount64();
-        if(now>=nextTable_){
+        if(now>=retryTable_&&pawn_detail::tableDue(now,tableStart_,intervalMs)){
+            tableStart_=now;
             soc_=mem_=vcore_=0;
             bool good=smu_.powerTable(soc_,mem_,vcore_);
-            nextTable_=GetTickCount64()+(good?1000:60000);
+            retryTable_=good?0:GetTickCount64()+60000;
         }
         if(smu_.status()==E_ACCESSDENIED)out.temperatureDenied=true;
         out.pmVersion=smu_.tableVersion_;

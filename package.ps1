@@ -54,16 +54,16 @@ try {
     foreach($name in 'LICENSE','LICENSE.txt','LICENSE.md'){
         if(Test-Path -LiteralPath $name -PathType Leaf){$shared+=$name}
     }
-    $docs=@('README.md','BUILDING.md','docs/USAGE.md','docs/QuickStart.txt')
+    $docs=@('README.md','README.en.md','BUILDING.md','docs/USAGE.md','docs/USAGE.en.md','docs/QuickStart.txt')
     foreach($name in 'overview','metrics','appearance','overlay','fps','capture','compact','spacious','standard-access'){
         $docs+="docs/images/$name.png"
+        $docs+="docs/images/en/$name.png"
     }
     $sources=$shared+$docs+@('.gitignore','.gitattributes','build.ps1','package.ps1','tests/ui.ps1',
         'tests/compare.ps1','tests/independent.ps1','tests/gold.ps1','native/compile.ps1')
     $sources+=@(Get-ReleaseEntries 'native' @('.cpp','.inl','.h'))
     $sources+=@(Get-ReleaseEntries 'vendor/PresentMon' @('.cpp','.h','.hpp'))
     $sources+=@(Get-ReleaseEntries 'tests' @('.cs','.cpp'))
-    $sources+=@(Get-ReleaseEntries 'src' @('.cs'))
     $portable=$shared+$docs+@('build/FrameLite.exe')
     $archives=@(
         Write-FrameLiteArchive 'FrameLite-source.zip' 'FrameLite-source' $sources $false

@@ -28,7 +28,8 @@ struct PMTraceSession {
     bool mIsRealtimeSession = false;
 
     ULONG Start(wchar_t const* etlPath,      // If nullptr, start a live/realtime tracing session
-                wchar_t const* sessionName); // Required session name
+                wchar_t const* sessionName, // Required session name
+                GUID const* sessionGuid = nullptr);
     void Stop();
 
     double TimestampDeltaToMilliSeconds(uint64_t timestampDelta) const;

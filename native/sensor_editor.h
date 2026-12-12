@@ -16,7 +16,7 @@ struct SensorEditor {
     enum { CpuTab, RamTab, GpuTab, FramesTab, AllTab, SelectedTab,
         PrevPage,NextPage,Up,Down,Remove,Two,Three,Four,Defaults,Clear,Help,Cancel,Enable,
         Compact,Regular,Relaxed,Hardware,PrevList,NextList,Items,Appearance,ClearSearch,ControlCount,
-        Left=32,Right=64,HardwareRight=80,Rows=11,Top=218,Step=36,Limit=HardwareRight+32 };
+        ScrollBar=ControlCount,Left=32,Right=64,HardwareRight=80,Rows=11,Top=218,Step=36,Limit=HardwareRight+32 };
     static constexpr EditorBox controls[ControlCount]={
         {180,184,50,30},{230,184,50,30},{130,184,50,30},{80,184,50,30},{30,184,50,30},{280,184,50,30},
         {787,144,38,27},{830,144,38,27},
@@ -31,7 +31,7 @@ struct SensorEditor {
     HudControls appearance;
     SensorPrefs draft;
     DeviceRows layout;
-    int group=AllTab,active=0,first=0,offset=0,hover=-1,focus=-1;
+    int group=AllTab,active=0,first=0,offset=0,hover=-1,focus=-1,scrollGrip=0;
     int keys[static_cast<int>(FrameCount)+static_cast<int>(SensorCount)]{},matched=0;
     std::wstring query;
     bool isFrame()const{return frame;}
@@ -44,6 +44,42 @@ struct SensorEditor {
         for(auto c:str)if(!std::iswspace(c))s+=wchar_t(std::towlower(c));
         return s;
     }
+    // Build once, on the first search. Both languages remain searchable
+    // across a live switch, including the stable configuration keys.
+    static bool matches(int k,int cat,const std::wstring& query){
+        if(query==L"ram"||query==L"内存")return cat==RamTab;
+        if(query.compare(0,3,L"ram")==0&&cat!=RamTab)return false; // RAM and VRAM are distinct groups.
+        if(query==L"cpu"||query==L"处理器")return cat==CpuTab;
+        if(query==L"gpu"||query==L"显卡")return cat==GpuTab;
+        if(query==L"fps"||query==L"帧率")return cat==FramesTab;
+        if(query==L"1%"||query==L"1%low"||query==L"1%fps")return k==Fps1;
+        static const auto index=[]{
+            std::array<std::wstring,int(FrameCount)+int(SensorCount)> result;
+            auto collect=[](const auto& d,const wchar_t* name,const wchar_t* label){
+                std::wstring terms=name;
+                for(auto text:{label,d.aliases}){terms+=L'|';terms+=text;}
+                terms+=L'|';
+                for(auto key=d.key;*key;++key)terms+=wchar_t(*key);
+                return terms;
+            };
+            for(int i=0;i<FrameCount;++i){
+                const auto& f=frameDefs[i];
+                result[i]=normalize(collect(f,f.title,f.label)+L"|"+f.titleEn+L"|"+f.labelEn);
+            }
+            for(int i=0;i<SensorCount;++i){
+                const auto& s=definitions[i];
+                auto terms=collect(s,s.name,s.shortName)+L"|"+s.nameEn+L"|"+s.shortEn;
+                if(i>=CoreFirst&&i<=EffectiveLast){
+                    terms+=L"|CPU ";terms+=s.nameEn;
+                    terms+=L"|Core "+std::to_wstring(1+(i-CoreFirst)%16);
+                    terms+=i>=EffectiveFirst?L" effective frequency":L" frequency";
+                }
+                result[FrameCount+i]=normalize(terms);
+            }
+            return result;
+        }();
+        return index[k].find(query)!=std::wstring::npos;
+    }
     bool checked(int k)const{return k<FrameCount?draft.frameVisible(FrameId(k)):draft.index(SensorId(k-FrameCount))>=0;}
     void rebuild(){
         matched=0;
@@ -55,25 +91,42 @@ struct SensorEditor {
             return;
         }
         const auto find=normalize(query);
-        auto append=[&](int k,int cat,const wchar_t* name,const wchar_t* label,const char* key){
+        auto append=[&](int k,int cat){
             if(group!=cat&&group!=AllTab)return;
-            if(!find.empty()){
-                std::wstring terms=name;terms+=label;
-                terms+=cat==GpuTab?L"显卡GPU":cat==RamTab?L"内存RAM":cat==CpuTab?L"CPU":L"帧率FPS";
-                while(*key)terms+=wchar_t(*key++);
-                if(normalize(terms).find(find)==std::wstring::npos)return;
-            }
+            if(!find.empty()&&!matches(k,cat,find))return;
             keys[matched++]=k;
         };
-        for(int i=0;i<FrameCount;++i)append(i,FramesTab,frameDefs[i].title,frameDefs[i].label,frameDefs[i].key);
+        for(int i=0;i<FrameCount;++i)append(i,FramesTab);
         auto addRange=[&](int start,int end,int groupId){
-            for(int i=start;i<end;++i)append(FrameCount+i,groupId,definitions[i].name,definitions[i].shortName,definitions[i].key);
+            for(int i=start;i<end;++i)append(FrameCount+i,groupId);
         };
         addRange(GpuLoad,SensorCount,GpuTab);addRange(CpuLoad,RamUsed,CpuTab);addRange(RamUsed,GpuLoad,RamTab);
         offset=std::clamp(offset,0,std::max(0,matched-Rows));
     }
     void filter(std::wstring q){query=std::move(q);group=AllTab;offset=0;focus=hover=-1;rebuild();}
     void scrollList(int delta){offset=std::clamp(offset+delta,0,std::max(0,matched-Rows));hover=focus=-1;}
+    // The thumb shares geometry with hit testing. A larger hit target makes
+    // it easy to grab without accidentally toggling the adjacent sensor.
+    static constexpr EditorBox track{320,Top,13,Rows*Step};
+    EditorBox thumb()const{
+        if(matched<=Rows)return {};
+        int height=MulDiv(track.h,Rows,matched);
+        return {325,track.y+MulDiv(offset,track.h-height,matched-Rows),5,height};
+    }
+    bool dragScrollBar(int y){
+        if(matched<=Rows)return false;
+        const int travel=track.h-thumb().h;
+        const int top=std::clamp(y-track.y-scrollGrip,0,travel);
+        const int next=MulDiv(top,matched-Rows,travel);
+        if(next==offset)return false;
+        offset=next;
+        return true;
+    }
+    bool beginScrollBar(int y){
+        const auto b=thumb();
+        scrollGrip=(y>=b.y&&y<b.y+b.h)?y-b.y:b.h/2;
+        return dragScrollBar(y);
+    }
     Mask preview()const{
         if(!open||styling)return 0;
         Mask result=draft.hasHardware()?draft.mask():0;
@@ -187,6 +240,7 @@ struct SensorEditor {
     }
     static EditorBox field(){return {37,147,201,31};}
     EditorBox box(int i)const{
+        if(i==ScrollBar)return track;
         if(i>=HardwareRight){
             int pos=first+i-HardwareRight;
             if(pos>=layout.count())return {};
@@ -198,11 +252,12 @@ struct SensorEditor {
             const int n=std::max(1,draft.frameCols()),p=i-Right,pitch=440/n;
             return {415+p%n*pitch,182+p/n*37,pitch-3,35};
         }
-        if(i>=Left)return {26,Top+(i-Left)*Step,305,Step};
+        if(i>=Left)return {26,Top+(i-Left)*Step,matched>Rows?track.x-26:305,Step};
         return controls[i];
     }
     int hit(int x,int y) const {
         for(int i=0;i<ControlCount;++i)if(box(i).contains(x,y))return enabled(i)?i:-1;
+        if(matched>Rows&&track.contains(x,y))return ScrollBar;
         if(y>=Top&&y<Top+Step*available()&&x>=26&&x<331)return Left+(y-Top)/Step;
         for(int i=0;i<int(draft.frames.size());++i)if(box(Right+i).contains(x,y))return Right+i;
         for(int i=0;i<shown();++i)if(box(HardwareRight+i).contains(x,y))return HardwareRight+i;

@@ -199,12 +199,22 @@ internal static class RefreshUI
             }
         Check(max-min > 45, name + " button caption hidden");
     }
-    private static void Capture(bool editor)
+    private static void CheckLanguage(bool english)
+    {
+        var title = new StringBuilder(128);
+        IntPtr result;
+        Check(Owns(panel) && SendMessageTimeoutW(panel, GetText, new IntPtr(title.Capacity), title,
+            AbortIfHung, 2000, out result) != IntPtr.Zero, "Cannot read window title");
+        Check(title.ToString()=="FrameLite · "+(english?"Game FPS & Hardware Monitor":"游戏帧率与硬件监控"),
+            "Unexpected language or title: "+title);
+        Check(File.ReadAllText(Ini).Contains(english?"Language=en":"Language=zh-CN"),"Language not saved");
+    }
+    private static void Capture(bool editor, bool english=false)
     {
         using (var bmp = Render(panel))
         {
             // Inspect the actual native EDITs in the test window's WM_PRINT output.
-            bmp.Save(Path.Combine(Build, editor ? "refresh-ui.png" : "refresh-home.png"), ImageFormat.Png);
+            bmp.Save(Path.Combine(Build, (english?"en-":"")+(editor ? "refresh-ui.png" : "refresh-home.png")), ImageFormat.Png);
             if(editor){
                 CheckButton(bmp,813,667,56,"Save");
                 CheckButton(bmp,804,403,58,"Restore");
@@ -229,6 +239,7 @@ internal static class RefreshUI
 
     private static void FirstRun()
     {
+        CheckLanguage(false);
         Open();
         Click(804, 403);  // restore defaults before testing, even after a previous incomplete run
         Fields("1000", "1000");
@@ -260,12 +271,21 @@ internal static class RefreshUI
         Click(809, 329); Fields("1000", "3000"); // window length is independent
         Set(Frame, "375"); Set(Hardware, "1750");
         Fields("375", "1750");
+        Click(550, 30); CheckLanguage(true); Fields("375", "1750");
+        Check(File.ReadAllText(Ini)==saved.Replace("Language=zh-CN","Language=en"),
+            "Language switch saved a draft interval or capture window");
         Save(375, 1750);
         Check(File.ReadAllText(Ini).Contains("PeriodIndex=2"), "300-second window not applied");
         Console.WriteLine("Presets, invalid inputs, cancel and custom 375/1750 ms passed.");
     }
     private static void SecondRun()
     {
+        CheckLanguage(true);
+        Capture(false,true);
+        Open(); Fields("375", "1750");
+        Capture(true,true);
+        Click(550,30); CheckLanguage(false); Fields("375","1750");
+        Click(693,667); Closed();
         Capture(false);
         Open(); Fields("375", "1750");
         Capture(true);
@@ -276,14 +296,20 @@ internal static class RefreshUI
         Open(); Fields("1000", "1000");
         Click(693, 667); Closed();
         Console.WriteLine("Restart, both rendered fields and restore defaults 0/1000 passed.");
+        Console.WriteLine("Chinese/English titles, immediate switch, live fields, draft isolation and language persistence passed.");
     }
     public static int Main()
     {
         try
         {
             SetProcessDpiAwarenessContext(new IntPtr(-4));
-            Run(FirstRun);
-            Run(SecondRun);
+            byte[] previous = File.Exists(Ini) ? File.ReadAllBytes(Ini) : null;
+            try {
+                File.WriteAllText(Ini, "[Interface]\r\nLanguage=zh-CN\r\n", Encoding.ASCII);
+                Run(FirstRun);
+                Run(SecondRun);
+            }
+            finally { if(previous==null) File.Delete(Ini); else File.WriteAllBytes(Ini,previous); }
             return 0;
         }
         catch (Exception e)

@@ -5,13 +5,16 @@ struct HudControls {
     enum { Items,Appearance,DefaultStyle,Hardware,Cancel,Apply,Anchor,
            FirstTheme=Anchor+9,Smaller=FirstTheme+4,Larger,Digits,Labels,Plate,
            Horizontal,Vertical,Inset,Size,Transparency,Compact,Regular,Relaxed,Drag,Count };
-    struct Theme {const wchar_t* name;COLORREF value,label,background;};
+    struct Theme {const wchar_t *zh,*en;COLORREF value,label,background;};
     static constexpr Theme themes[]={
-        {L"雾银",RGB(245,249,252),RGB(178,201,214),RGB(13,23,34)},
-        {L"青岚",RGB(135,245,216),RGB(198,227,222),RGB(8,33,36)},
-        {L"琥珀",RGB(255,212,147),RGB(223,208,193),RGB(35,27,28)},
-        {L"冰蓝",RGB(158,211,255),RGB(210,220,248),RGB(18,25,48)}
+        {L"雾银",L"Silver",RGB(245,249,252),RGB(178,201,214),RGB(13,23,34)},
+        {L"青岚",L"Mint",RGB(135,245,216),RGB(198,227,222),RGB(8,33,36)},
+        {L"琥珀",L"Amber",RGB(255,212,147),RGB(223,208,193),RGB(35,27,28)},
+        {L"冰蓝",L"Ice",RGB(158,211,255),RGB(210,220,248),RGB(18,25,48)}
     };
+    static const wchar_t* spacingLabel(int i){
+        return i==0?tr(L"紧凑",L"Compact"):i==1?tr(L"标准",L"Standard"):tr(L"宽松",L"Roomy");
+    }
     static constexpr EditorBox scene{24,163,510,275};
     static constexpr RECT bounds{24,163,534,438};
     static constexpr EditorBox box(int id){

@@ -4,11 +4,19 @@
 class CompactHud {
     enum Face { Label, Number };
     HFONT fonts_[2][20]{};
+    // Fixed anchors per metric. Only a change in cell width or DPI needs
+    // another measurement of captions, units and the reserved numeric field.
+    struct CellLayout {
+        int width=0,trim=0,caption=0,gap=0,unit=0,space=0;
+    };
+    CellLayout cells_[FrameCount+SensorCount]{};
     int dpi_=0;
+    bool englishLabels_=false;
     HudLayer surface_;
     static constexpr COLORREF digit=RGB(245,249,252);
     void release(){
         for(auto& face:fonts_)for(auto& f:face)if(f){DeleteObject(f);f=nullptr;}
+        for(auto& cell:cells_)cell={};
     }
     int px(int x)const{return MulDiv(x,dpi_,96);}
     void fill(HDC dc, int x,int y,int w,int h,COLORREF c)const{
@@ -19,10 +27,11 @@ class CompactHud {
     // Sizes and coordinates passed here are logical, returned widths are device
     // pixels. Build each face once per DPI, including narrower fallback sizes.
     SIZE measure(HDC dc,std::wstring_view s,Face face,int size) {
+        size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
         auto& f=fonts_[face][size];
         if(!f)f=CreateFontW(-px(size),0,0,0,face==Number?FW_SEMIBOLD:FW_NORMAL,
             FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,DEFAULT_PITCH,face==Number?L"Segoe UI":L"Microsoft YaHei UI");
+            ANTIALIASED_QUALITY,DEFAULT_PITCH,face==Number||englishLabels_?L"Segoe UI":L"Microsoft YaHei UI");
         SelectObject(dc,f);
         SIZE bounds{};
         GetTextExtentPoint32W(dc,s.data(),int(s.size()),&bounds);
@@ -32,7 +41,8 @@ class CompactHud {
               int x,int y,int width,int height,bool right=false){
         if(s.empty()||width<=0)return;
         SIZE bounds=measure(dc,s,face,size);
-        while(size>9&&bounds.cx>width)bounds=measure(dc,s,face,--size);
+        const int minimum=right&&face==Number?8:9;
+        while(size>minimum&&bounds.cx>width)bounds=measure(dc,s,face,--size);
         RECT clip{x,y,x+width,y+height};
         SetTextColor(dc,c);
         if(bounds.cx<=width) {
@@ -44,36 +54,45 @@ class CompactHud {
                       DT_VCENTER|DT_END_ELLIPSIS|(right?DT_RIGHT:DT_LEFT));
         }
     }
-    void cell(HDC dc,std::wstring_view title,std::wstring_view number,int x,int y,
-              int width,int height,int inset,bool frame=false){
+    void cell(HDC dc,int slot,std::wstring_view title,std::wstring_view number,int x,int y,
+              int width,int height,int inset){
         int left=px(x+inset),top=px(y),right=px(x+width-inset),h=px(y+height)-top;
-        const bool valid=number!=L"—";
-        auto end=number.find_first_of(L"%VWGM°m");
+        const bool valid=number!=L"—",frame=slot<FrameCount;
         std::wstring_view unit;
-        if(end!=number.npos){unit=number.substr(end);number=number.substr(0,end);}
-        // Each column owns both margins. Never let a unit run into the next
-        // label. Preserve the number's size first and narrow long captions.
-        const int unitWidth=unit.empty()?0:int(measure(dc,unit,Label,10).cx);
-        const int unitSpace=unit.empty()?0:std::max(2,px(3));
-        const int numWidth=measure(dc,number,Number,13).cx;
-        const int captionWidth=measure(dc,title,Label,11).cx;
-        const int minWidth=measure(dc,title,Label,9).cx;
-        int gap=px(frame?10:7);
-        int room=right-left-unitWidth-unitSpace;
-        if(room-numWidth-minWidth<gap)gap=std::max(px(3),room-numWidth-minWidth);
-        int labelWidth=std::clamp(room-gap-numWidth,std::min(minWidth,captionWidth),captionWidth);
         if(frame){
-            // Centre each label/value pair in a stable lane. The common case
-            // reserves three digits of text even while the reading is small.
-            int reserve=std::max(numWidth,int(measure(dc,L"888",Number,13).cx));
-            int trim=std::max(0,(room-reserve-gap-labelWidth)/2);
-            left+=trim;right-=trim;
+            if(slot>=FrameMs)unit=L"ms";
+        }else{
+            // Use the metric's unit even while unavailable, leaving its slot blank.
+            std::wstring_view format=definitions[slot-FrameCount].format;
+            if(format.back()==L'%')unit=L"%";
+            else if(auto pos=format.rfind(L' ');pos!=format.npos)unit=format.substr(pos+1);
+            if(valid&&number.size()>=unit.size())number.remove_suffix(unit.size());
         }
-        draw(dc,title,Label,11,HudLayer::labelMask,left,top,labelWidth,h);
-        if(!unit.empty())draw(dc,unit,Label,10,HudLayer::mutedMask,right-unitWidth,top+px(1),unitWidth,h-px(1));
-        int numLeft=left+labelWidth+gap;
+        auto& field=cells_[slot];
+        if(field.width!=right-left){
+            field.width=right-left;
+            field.unit=unit.empty()?0:int(measure(dc,unit,Label,10).cx);
+            field.space=unit.empty()?0:std::max(2,px(3));
+            // GDI Segoe UI uses tabular digits. Budget four FPS digits and
+            // extra places for times and MHz. Only outliers shrink to fit.
+            auto sample=L"888.8";
+            if(frame&&slot<FpsAverage)sample=L"8888";
+            else if(frame&&slot>=FrameMs)sample=L"888.88";
+            else if(unit==L"MHz")sample=L"88888";
+            const int reserve=measure(dc,sample,Number,13).cx;
+            const int caption=measure(dc,title,Label,11).cx;
+            const int minimum=std::min(caption,int(measure(dc,title,Label,9).cx));
+            const int room=field.width-field.unit-field.space-reserve;
+            field.gap=std::clamp(room-caption,px(3),px(frame?10:7));
+            field.caption=std::clamp(room-field.gap,minimum,caption);
+            field.trim=frame?std::max(0,(room-field.gap-field.caption)/2):0;
+        }
+        left+=field.trim;right-=field.trim;
+        draw(dc,title,Label,11,HudLayer::labelMask,left,top,field.caption,h);
+        if(valid&&!unit.empty())draw(dc,unit,Label,10,HudLayer::mutedMask,right-field.unit,top+px(1),field.unit,h-px(1));
+        int numLeft=left+field.caption+field.gap;
         draw(dc,number,Number,13,valid?HudLayer::valueMask:HudLayer::mutedMask,
-             numLeft,top,right-unitWidth-unitSpace-numLeft,h,true);
+             numLeft,top,right-field.unit-field.space-numLeft,h,true);
     }
 public:
     CompactHud()=default;
@@ -83,9 +102,10 @@ public:
     static const wchar_t* label(FrameId f) {
         constexpr const wchar_t* names[]={L"FPS",L"1% Low",L"0.1% Low",L"平均 FPS",L"帧时间",L"最长帧"};
         static_assert(_countof(names)==FrameCount);
-        return names[f];
+        return english()?frameLabel(f):names[f];
     }
     static Text rowLabel(SensorId s){
+        if(english())return sensorShort(s);
         if(s>=EffectiveFirst&&s<=EffectiveLast)return fmt(L"有效%d",1+s-EffectiveFirst);
         if(s>=CoreFirst&&s<=CoreLast)return fmt(L"核心%d",1+s-CoreFirst);
         switch(s){
@@ -125,7 +145,7 @@ public:
     void plate(HDC dc,RECT area,const HudStyle& style,int dpi){surface_.previewPlate(dc,area,style,dpi);}
     bool render(const Model& m,const SensorPrefs& p,int dpi,bool example=false){
         if(!p.hasOverlay())return false;
-        if(dpi_!=dpi){release();dpi_=dpi;}
+        if(dpi_!=dpi||englishLabels_!=english()){release();dpi_=dpi;englishLabels_=english();}
         const auto& g=p.geometry();
         const int w=p.hudWidth(),pad=g.pad,inner=w-2*pad;
         auto dc=surface_.begin(px(w),px(p.hudHeight()),p.style,dpi);
@@ -143,10 +163,9 @@ public:
                 int j=i%cols,x=pad+j*inner/cols;
                 constexpr const wchar_t* examples[]={L"248",L"164",L"132",L"239",L"4.03",L"24.80"};
                 auto v=example?Text(examples[id]):metric(m.r,id,m.pid!=0);
-                if(id>=FrameMs&&v!=L"—")v+=L"ms";
                 int top=y+i/cols*g.frameStep;
                 if(j)fill(dc,x,top+5,1,g.frameStep-10,rule);
-                cell(dc,label(id),v,x,top,(j+1)*inner/cols-j*inner/cols,g.frameStep,g.inset,true);
+                cell(dc,id,label(id),v,x,top,(j+1)*inner/cols-j*inner/cols,g.frameStep,g.inset);
             }
             y+=p.frameRows()*g.frameStep;
         }
@@ -172,7 +191,7 @@ public:
                     auto id=layout.items[i];int j=i-start,x=pad+g.device+j*span/cols;
                     if(j)fill(dc,x,y+5,1,g.rowStep-10,hairline);
                     auto shown=example?demo(id):value(m.samples.data[id],id);
-                    cell(dc,rowLabel(id),shown,x,y,(j+1)*span/cols-j*span/cols,g.rowStep,g.inset);
+                    cell(dc,FrameCount+id,rowLabel(id),shown,x,y,(j+1)*span/cols-j*span/cols,g.rowStep,g.inset);
                 }
                 y+=g.rowStep;
             }
@@ -194,7 +213,7 @@ private:
     // Only for the explicitly marked styling sample, never for monitoring.
     static Text demo(SensorId id){
         constexpr double cpu[]={38.4,5420,1.16,112.7,53,2120,1.18,5640,51,48};
-        constexpr double ram[]={17.8,56,14.2,13,12.5,13,14,14,4200};
+        constexpr double ram[]={17.8,56,14.2,46,42.5,43,45.5,46,4200};
         constexpr double gpu[]={94,62,426.3,14.6,2925,.96,14001,47,68};
         static_assert(_countof(cpu)==CoreFirst&&_countof(ram)==GpuLoad-RamUsed&&_countof(gpu)==SensorCount-GpuLoad);
         double n=id>=GpuLoad?gpu[id-GpuLoad]:id>=RamUsed?ram[id-RamUsed]:

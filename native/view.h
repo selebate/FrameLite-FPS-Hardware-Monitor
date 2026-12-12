@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include "stats.h"
+#include "chart_axis.h"
 #include "sensor_editor.h"
 #include "hud_layer.h"
 
@@ -17,7 +18,11 @@ constexpr COLORREF bg=RGB(255,255,255),dark=RGB(16,29,43),panel=RGB(243,246,249)
     soft=RGB(169,191,208),gridLine=RGB(49,69,85);
 constexpr int W=900, H=700, HomeHeight=H;
 constexpr int periods[] = {60,120,300};
-constexpr const wchar_t* sources[] = {L"自动 · 内置优先", L"仅内置 PresentMon", L"RTSS 兼容"};
+inline const wchar_t* sourceLabel(int i){
+    return i==2?tr(L"RTSS 兼容",L"RTSS"):
+           i==1?tr(L"仅内置 PresentMon",L"PresentMon only"):
+                tr(L"自动 · 内置优先",L"Auto · PresentMon first");
+}
 
 inline Text fmt(const wchar_t* pattern, ...) {
     wchar_t buffer[384]{};
@@ -43,20 +48,20 @@ inline Text metric(const Reading& r,int col,bool active) {
 
 using Box=EditorBox;
 enum Button { Home,Configure,Refresh,Overlay,Auto,Target,Source,Toggle,Sensors,Reset,Export,
-    EditItems,PrevHw,NextHw,Access,EditStyle,NumButtons,
+    EditItems,PrevHw,NextHw,Access,EditStyle,SwitchLanguage,NumButtons,
     MetricStart=32,SensorStart=64 };
 constexpr Box buttons[NumButtons]={
     {160,0,106,60},{272,0,104,60},{384,0,122,60},{730,8,146,44},
     {67,98,131,30},{24,64,306,34},{204,98,160,30},{752,79,124,40},
     {24,470,132,38},{558,79,72,40},{637,79,106,40},
     {614,471,124,36},{440,473,67,32},{516,473,77,32},
-    {382,79,161,40},{746,471,130,36}
+    {382,79,161,40},{746,471,130,36},{508,13,88,34}
 };
 constexpr Box chartBox{48,302,748,139}, previewBox{352,136,524,272};
 struct Model {
     DWORD pid=0,selected=0;
     bool automatic=true,overlay=true,fallback=false,trackingDisplay=false;
-    bool needAccess=false,desktop=false,limited=false,frameLost=false;
+    bool needAccess=false,desktop=false,limited=false,frameLost=false,exporting=false;
     DWORD accessError=ERROR_SUCCESS;
     ULONGLONG started=0;
     unsigned duration=0;
@@ -71,8 +76,9 @@ struct Model {
     int sensorPage=0,chart=-1;
     int source=0,period=1,hover=-1,focus=-1;
     Reading r{};
-    Text target=L"选择游戏进程",name,previousName;
-    Text status=L"如需指定游戏，请点击「手动选择游戏」。";
+    ChartAxis axis;
+    Text target,name,previousName;
+    Notice status{L"如需指定游戏，请点击「手动选择游戏」。",L"Choose Select game to monitor a specific process."};
     // Never persist this projection. The editor, source polling and the
     // next elevated launch always use the original, unfiltered selection.
     SensorPrefs available;
@@ -112,7 +118,7 @@ struct Model {
         case Access:return !pid;
         case Source:return true;
         case Reset:return pid!=0;
-        case Export:return r.count>0||!previousName.empty();
+        case Export:return !exporting&&(r.count>0||!previousName.empty());
         default:return true;
         }
     }
@@ -168,6 +174,7 @@ struct Model {
 class View {
     CompactHud hud_;
     HFONT fonts_[4][60]{};
+    Language fontLanguage_=uiLanguage;
     HDC dc_{};
     int dpi_=96;
     void clearFonts(){
@@ -189,10 +196,12 @@ class View {
     void text(const Text& value,int x,int y,int w,int h,int size=13,COLORREF color=ink,
               int font=0,UINT align=DT_LEFT){
         RECT area=bounds({x,y,w,h});if(!RectVisible(dc_,&area)||value.empty())return;
+        font=std::clamp(font,0,int(_countof(fonts_))-1);
+        size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
         auto& handle=fonts_[font][size];
         if(!handle)handle=CreateFontW(-s(size),0,0,0,font==2?FW_SEMIBOLD:font==1?FW_BOLD:FW_NORMAL,
             FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
-            DEFAULT_PITCH,font==2?L"Segoe UI":font==3?L"Segoe MDL2 Assets":L"Microsoft YaHei UI");
+            DEFAULT_PITCH,font==3?L"Segoe MDL2 Assets":font==2||english()?L"Segoe UI":L"Microsoft YaHei UI");
         SelectObject(dc_,handle);SetTextColor(dc_,color);
         DrawTextW(dc_,value.c_str(),int(value.size()),&area,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
     }
@@ -221,62 +230,68 @@ class View {
             int x=24+8*i,hh=i==1?23:i==0?16:13;
             for(int j=0;j<hh;++j)rect(x+j*2/5,40-j,6,1,i==2?RGB(35,178,150):accent);
         }
-        text(L"FrameLite",59,0,100,59,21,ink,2);
-        const wchar_t* title[]={L"监控概览",L"悬浮窗",L"采集设置"};
+        text(L"FrameLite",59,6,100,29,20,ink,2);
+        text(tr(L"游戏帧率与硬件监控",L"FPS & HARDWARE"),59,31,101,20,10,muted,1);
+        const wchar_t* title[]={tr(L"监控概览",L"Overview"),tr(L"悬浮窗",L"Overlay"),tr(L"采集设置",L"Capture")};
         const wchar_t* icon[]={L"\uE9D9",L"\uE7F4",L"\uE9E9"};
         for(int i=0;i<3;++i){
             auto b=buttons[i];bool active=i==m.tab();
             if(!visible(b))continue;
             auto c=active||m.hover==i?accent:muted;
-            int start=b.x+(b.w-(i==Configure?66:80))/2;
+            int content=english()?(i==Home?87:76):(i==Configure?66:80);
+            int start=b.x+(b.w-content)/2;
             text(icon[i],start,0,20,60,16,c,3);
             text(title[i],start+24,0,b.w-24,60,14,c,active?1:0);
-            if(active)rect(start-3,57,i==Configure?73:87,3,accent);
+            if(active)rect(start-3,57,content+7,3,accent);
         }
+        const auto lang=buttons[SwitchLanguage];
+        bool hot=m.hover==SwitchLanguage||m.focus==SwitchLanguage;
+        roundBox(lang.x,lang.y,lang.w,lang.h,7,hot?pale:bg,hot?accent:line);
+        text(L"\uE774",lang.x+6,lang.y,20,lang.h,14,hot?accent:muted,3,DT_CENTER);
+        text(tr(L"English",L"简体中文"),lang.x+26,lang.y,lang.w-29,lang.h,english()?11:12,hot?accent:ink,1,DT_CENTER);
         const auto badge=m.limited?RGB(255,244,224):pale;
         const auto fg=m.limited?RGB(150,87,19):accent;
-        int start=m.limited?529:611;
-        roundBox(start,15,712-start,30,15,badge);
-        text(L"\uEA18",start+10,15,19,30,14,fg,3,DT_CENTER);
-        text(m.limited?L"普通权限 · 仅显示可用项":L"管理员",start+33,15,712-start-38,30,12,fg,1);
+        roundBox(609,15,105,30,15,badge);
+        text(L"\uEA18",622,15,19,30,14,fg,3,DT_CENTER);
+        text(m.limited?tr(L"普通权限",L"Standard"):tr(L"管理员",L"Admin"),643,15,65,30,12,fg,1,DT_CENTER);
         if(m.hover==Overlay)roundBox(730,8,146,44,8,panel);
-        text(L"游戏内显示",736,8,85,44,13,ink,0,DT_RIGHT);toggle(832,21,m.overlay);
+        text(tr(L"游戏内显示",L"In-game HUD"),731,8,90,44,13,ink,0,DT_RIGHT);toggle(832,21,m.overlay);
     }
     void session(const Model& m){
         if(!visible({0,60,W,78}))return;
         auto hot=[&](int i){return m.hover==i||m.focus==i;};
         roundBox(24,76,39,43,11,pale);
         text(L"\uE7FC",24,76,39,43,22,accent,3,DT_CENTER);
-        Text title=m.pid||m.r.count?m.name:m.selected?m.target:m.automatic?L"等待游戏":L"选择游戏进程";
+        Text title=m.pid||m.r.count?m.name:m.selected?m.target:m.automatic?tr(L"等待游戏",L"Waiting for a game"):tr(L"选择游戏进程",L"Select game");
         if(hot(Target))roundBox(68,65,262,32,6,panel);
         text(title,76,65,225,32,16,hot(Target)?accent:ink,1);
         chevron(312,82,muted);
-        text(L"自动识别",76,98,66,30,13,hot(Auto)?accent:muted);
+        text(tr(L"自动识别",L"Auto"),76,98,66,30,13,hot(Auto)?accent:muted);
         toggle(149,104,m.automatic);
         rect(197,105,1,16,line);
-        const wchar_t* source=sources[m.source];
-        if(m.sensorsOnly())source=L"仅硬件";
-        else if(m.fallback)source=m.framesReady()?L"RTSS 回退":L"等待 RTSS";
-        else if(m.pid&&m.native())source=m.trackingDisplay?L"内置 ETW · 扩展":L"内置 PresentMon";
+        const wchar_t* source=sourceLabel(m.source);
+        if(m.sensorsOnly())source=tr(L"仅硬件",L"Sensors");
+        else if(m.fallback)source=m.framesReady()?tr(L"RTSS 回退",L"RTSS fallback"):tr(L"等待 RTSS",L"Waiting for RTSS");
+        else if(m.pid&&m.native())source=m.trackingDisplay?tr(L"内置 ETW · 扩展",L"ETW · Extended"):tr(L"内置 PresentMon",L"PresentMon");
         text(source,
             212,98,143,30,12,hot(Source)?accent:muted);
-        if(m.accessButton())control(buttons[Access],m.limited?L"以管理员重启":L"查看采集权限",hot(Access),true,false,m.limited?accent:danger);
+        if(m.accessButton())control(buttons[Access],m.limited?tr(L"以管理员重启",L"Run as admin"):tr(L"查看采集权限",L"Check access"),hot(Access),true,false,m.limited?accent:danger);
         else{
-            auto state=m.pid?(m.limited&&!m.framesReady()&&m.output().hasHardware()?L"仅硬件":m.r.stale?L"等待帧":m.desktop?L"后台采集":L"监控中"):m.r.count?L"已停止":L"待机";
+            auto state=m.pid?(m.limited&&!m.framesReady()&&m.output().hasHardware()?tr(L"仅硬件",L"Sensors"):m.r.stale?tr(L"等待帧",L"Waiting"):m.desktop?tr(L"后台采集",L"Background"):tr(L"监控中",L"Active")):m.r.count?tr(L"已停止",L"Stopped"):tr(L"待机",L"Idle");
             roundBox(361,83,96,32,16,m.pid?pale:panel);
             roundBox(374,96,7,7,4,m.pid?accent:muted);
-            text(state,386,83,64,32,13,m.pid?accent:muted,1,DT_CENTER);
+            text(state,383,83,71,32,english()?12:13,m.pid?accent:muted,1,DT_CENTER);
             if(m.r.count)text(fmt(L"%02u:%02u:%02u",m.duration/3600,m.duration/60%60,m.duration%60),463,80,86,38,14,muted,2,DT_CENTER);
         }
-        control(buttons[Reset],L"清零",hot(Reset),m.enabled(Reset));
-        control(buttons[Export],L"导出 CSV",hot(Export),m.enabled(Export));
-        control(buttons[Toggle],m.pid?L"■  停止监控":m.selected?L"开始监控":L"手动选择游戏",hot(Toggle),true,!m.pid,m.pid?danger:ink);
+        control(buttons[Reset],tr(L"清零",L"Reset"),hot(Reset),m.enabled(Reset));
+        control(buttons[Export],m.exporting?tr(L"导出中…",L"Saving…"):tr(L"导出 CSV",L"Export CSV"),hot(Export),m.enabled(Export));
+        control(buttons[Toggle],m.pid?tr(L"■  停止监控",L"■  Stop"):m.selected?tr(L"开始监控",L"Start"):tr(L"手动选择游戏",L"Select game"),hot(Toggle),true,!m.pid,m.pid?danger:ink);
     }
     void metrics(const Model& m){
         if(!visible({40,148,820,106}))return;
         if(m.output().frames.empty()){
-            text(m.limited&&!m.prefs.frames.empty()?L"等待新的帧时间读数":L"帧率读数已隐藏",48,158,800,42,20,bg,1);
-            text(L"逐帧采集、帧时间曲线和导出仍然可用。",48,201,800,32,13,soft);return;
+            text(m.limited&&!m.prefs.frames.empty()?tr(L"等待新的帧时间读数",L"Waiting for frame times"):tr(L"帧率读数已隐藏",L"Frame metrics hidden"),48,158,800,42,20,bg,1);
+            text(tr(L"逐帧采集、帧时间曲线和导出仍然可用。",L"Frame capture, the chart and CSV export are still available."),48,201,800,32,13,soft);return;
         }
         for(int i=0;i<int(m.output().frames.size());++i){
             auto id=m.output().frames[i];auto b=m.metricBox(i);
@@ -302,25 +317,39 @@ class View {
     void plot(const Model& m){
         if(!visible({42,259,820,196}))return;
         rect(47,259,806,1,gridLine);
-        text(L"帧时间峰值",48,260,107,38,14,bg,1);
-        text(L"近 12 秒   ·   每 100 ms 取峰值",163,260,300,38,12,soft);
+        text(tr(L"帧时间峰值",L"Frame time peaks"),48,260,english()?134:107,38,14,bg,1);
+        text(tr(L"近 12 秒   ·   每 100 ms 取峰值",L"Last 12 seconds   ·   Peak per 100 ms"),english()?197:163,260,300,38,12,soft);
         if(!m.framesReady()){
-            text(m.needAccess?L"内置帧率采集权限不足":m.pid?L"等待首个有效帧间隔":m.automatic?L"进入游戏后自动开始监控":L"选择游戏进程即可开始监控",
+            text(m.needAccess?tr(L"内置帧率采集权限不足",L"Built-in capture needs more permissions"):m.pid?tr(L"等待首个有效帧间隔",L"Waiting for the first frame interval"):m.automatic?tr(L"进入游戏后自动开始监控",L"Monitoring starts when you enter a game"):tr(L"选择游戏进程即可开始监控",L"Select a game to start monitoring"),
                 58,317,784,35,17,bg,1,DT_CENTER);
-            text(m.status,56,358,788,28,13,soft,0,DT_CENTER);
+            text(m.status.text(),56,358,788,28,13,soft,0,DT_CENTER);
             return;
         }
         const auto& p=m.r.peaks;
         const int high=int(std::max_element(p,p+120)-p);
-        const double maxMs=std::max(24.,std::ceil(p[high]/3.)*3.);
+        const int maxMs=m.axis.limit(p[high]);
         auto px=[](int j){return 49+j*745/119;};
-        auto py=[&](int j){return 419-int(101*p[j]/maxMs);};
-        for(int k=0;k<=3;++k){
-            int y=419-k*101/3;
-            if(!k)rect(49,y,746,1,gridLine);
-            else for(int x=49;x<795;x+=7)rect(x,y,3,1,gridLine);
-            text(fmt(L"%.0f ms",maxMs*k/3),795,y-11,56,22,11,soft,0,DT_RIGHT);
+        auto height=[&](double ms){return 419-int(std::lround(101*ms/maxMs));};
+        auto py=[&](int j){return height(p[j]);};
+        auto tick=[&](double ms,bool reference=false){
+            int y=height(ms);
+            if(ms==0)rect(49,y,746,1,gridLine);
+            else for(int x=49;x<795;x+=7)rect(x,y,reference?4:3,1,reference?RGB(65,101,119):gridLine);
+            Text label=ms>=1000?fmt(L"%g s",ms/1000):fmt(reference?L"%.1f ms":L"%.0f ms",ms);
+            text(label,795,y-11,56,22,11,reference?blue:soft,0,DT_RIGHT);
+        };
+        tick(0);
+        // The 120/60/30 FPS reference lines take the place of nearby
+        // ticks, so their labels remain legible in this 101 px plot.
+        if(maxMs<=100){
+            if(maxMs<=40)tick(1000./120,true);
+            tick(1000./60,true);
+            if(maxMs>=40)tick(1000./30,true);
+            if(maxMs==100){tick(50);tick(75);}
+        }else{
+            for(int k=1;k<4;++k)tick(maxMs*k/4);
         }
+        tick(maxMs);
         int start=0;while(start<119&&p[start]==0)++start;
         // One polygon and two lines for all 120 bins, regardless of the display scale.
         POINT points[122]{};
@@ -337,13 +366,13 @@ class View {
             Polyline(dc_,points,count);
         }
         for(int k=0;k<=6;++k)
-            text(k==6?Text(L"现在"):fmt(L"−%d s",12-2*k),49+k*745/6-(k?28:0),422,57,24,11,soft,0,k?DT_CENTER:DT_LEFT);
+            text(k==6?Text(tr(L"现在",L"Now")):fmt(L"−%d s",12-2*k),49+k*745/6-(k?28:0),422,57,24,11,soft,0,k?DT_CENTER:DT_LEFT);
         const int pick=m.chart>=0?m.chart:high,x=px(pick),y=py(pick);
         if(m.chart>=0){
             for(int iy=306;iy<418;iy+=6)rect(x,iy,1,3,soft);
             int tx=x>615?x-173:x+9;
             roundBox(tx,305,166,27,5,panel);
-            Text label=p[pick]?fmt(L"%.1f 秒前    %.2f ms",(119-pick)/10.,p[pick]):L"该时段无帧间隔";
+            Text label=p[pick]?fmt(tr(L"%.1f 秒前    %.2f ms",L"%.1f s ago    %.2f ms"),(119-pick)/10.,p[pick]):tr(L"该时段无帧间隔",L"No frames in this interval");
             text(label,tx,305,166,27,12,ink,1,DT_CENTER);
         }else if(p[high]){
             text(fmt(L"%.2f ms",p[high]),x>690?x-97:x+10,y-18,90,21,12,amber,2,x>690?DT_RIGHT:DT_LEFT);
@@ -352,32 +381,32 @@ class View {
     }
     void hardware(const Model& m){
         if(!visible({0,465,W,235}))return;
-        text(L"硬件监控",25,470,80,38,16,ink,1);toggle(112,480,m.prefs.enabled);
-        text(m.limited&&m.prefs.enabled?fmt(L"可用 %zu / 已选 %zu 项",m.output().order.size(),m.prefs.order.size()):
-             m.prefs.hasHardware()?fmt(L"%zu 项   ·   每 %u ms 采样",m.prefs.order.size(),m.prefs.refresh.hardwareMs):
-             fmt(L"已停止采样   ·   已保留 %zu 项",m.prefs.order.size()),164,470,260,38,12,muted);
+        text(tr(L"硬件监控",L"Hardware"),25,470,80,38,16,ink,1);toggle(112,480,m.prefs.enabled);
+        text(m.limited&&m.prefs.enabled?fmt(tr(L"可用 %zu / 已选 %zu 项",L"%zu available   ·   %zu selected"),m.output().order.size(),m.prefs.order.size()):
+             m.prefs.hasHardware()?fmt(tr(L"%zu 项   ·   每 %u ms 采样",L"%zu selected   ·   Every %u ms"),m.prefs.order.size(),m.prefs.refresh.hardwareMs):
+             fmt(tr(L"已停止采样   ·   已保留 %zu 项",L"Paused   ·   %zu selected"),m.prefs.order.size()),164,470,260,38,12,muted);
         if(m.hwPages()>1){
-            control(buttons[PrevHw],L"‹  上页",m.hover==PrevHw);
+            control(buttons[PrevHw],tr(L"‹  上页",L"‹  Prev"),m.hover==PrevHw);
             control(buttons[NextHw],fmt(L"%d/%d   ›",m.sensorPage+1,m.hwPages()),m.hover==NextHw);
         }
         for(int i:{EditItems,EditStyle}){
             auto b=buttons[i];bool hot=m.hover==i||m.focus==i;
             roundBox(b.x,b.y,b.w,b.h,7,hot?pale:bg,hot?accent:line);
             text(i==EditStyle?L"\uE771":L"\uE70F",b.x+12,b.y,23,b.h,15,accent,3,DT_CENTER);
-            text(i==EditStyle?L"外观与位置":L"编辑已选项",b.x+41,b.y,b.w-45,b.h,13,hot?accent:ink);
+            text(i==EditStyle?tr(L"外观与位置",L"Appearance"):tr(L"编辑已选项",L"Edit metrics"),b.x+41,b.y,b.w-45,b.h,13,hot?accent:ink);
         }
         roundBox(24,517,852,165,10,bg,line);
         if(!m.prefs.hasHardware()){
-            text(L"硬件监控已关闭",44,552,810,36,17,muted,1,DT_CENTER);
-            text(L"可以只看帧率。开启硬件监控后，会按已选项目读取传感器。",44,592,810,32,13,muted,0,DT_CENTER);return;
+            text(tr(L"硬件监控已关闭",L"Hardware monitoring is off"),44,552,810,36,17,muted,1,DT_CENTER);
+            text(tr(L"可以只看帧率。开启硬件监控后，会按已选项目读取传感器。",L"Turn on Hardware to see the sensors you selected alongside frame rates."),44,592,810,32,13,muted,0,DT_CENTER);return;
         }
         if(!m.output().hasHardware()){
-            text(L"暂时没有可用的硬件读数",44,552,810,36,17,muted,1,DT_CENTER);
-            text(L"部分项目需要两次采样。可在「编辑已选项」中查看数据来源。",44,592,810,32,13,muted,0,DT_CENTER);return;
+            text(tr(L"暂时没有可用的硬件读数",L"No sensor readings yet"),44,552,810,36,17,muted,1,DT_CENTER);
+            text(tr(L"部分项目需要两次采样。可在「编辑已选项」中查看数据来源。",L"Some metrics need two samples. Open Edit metrics to check their sources."),44,592,810,32,13,muted,0,DT_CENTER);return;
         }
         Model::DeviceRow rows[5]{};
         int count=std::clamp(m.deviceRows(rows)-m.sensorPage*5,1,5);
-        const wchar_t* names[]={L"处理器  CPU",L"内存  RAM",L"显卡  GPU"};
+        const wchar_t* names[]={tr(L"处理器  CPU",L"CPU"),tr(L"内存  RAM",L"RAM"),tr(L"显卡  GPU",L"GPU")};
         const wchar_t* icons[]={L"\uE950",L"\uE964",L"\uE7F4"};
         for(int r=0;r<count;++r){
             auto b=m.cell(r*4);auto& row=rows[r];
@@ -399,10 +428,13 @@ class View {
                 bool hot=m.hover==SensorStart+r*4+j;
                 if(hot)roundBox(b.x,b.y+2,b.w,b.h-4,6,pale);
                 auto label=CompactHud::rowLabel(id);
-                text(label,b.x+10,b.y,71,b.h,12,hot?accent:muted);
+                // Reserve extra value space for the Windows estimate marker
+                // and five-digit VRAM clocks even with longer English labels.
+                int offset=english()?(label.size()<=5?57:label.size()<=7?65:74):
+                                     (label.size()<=3?53:label.size()==4?65:70);
+                text(label,b.x+10,b.y,offset-11,b.h,12,hot?accent:muted);
                 auto value=v.display(id);
                 int size=value.size()>10?12:value.size()>7?14:15;
-                int offset=label.size()<=3?53:70;
                 text(value,b.x+offset,b.y,b.w-offset-10,b.h,size,v.valid()?(hot?accent:ink):muted,2);
                 if(hot&&value.size()<9)text(L"\uE70F",b.x+b.w-22,b.y,18,b.h,11,accent,3,DT_CENTER);
                 if(j&&b.h>28)rect(b.x,b.y+(b.h-16)/2,1,16,line);
@@ -413,8 +445,8 @@ class View {
         // No FPS placeholders, empty chart or simulated sensor values here.
         const auto& p=m.output();
         const bool hardware=p.hasHardware();
-        text(hardware?L"可用硬件预览":L"等待可用数据",48,152,350,34,17,bg,1);
-        text(hardware?L"仅显示已读取的项目":L"勾选和排序已保留",425,153,426,32,12,soft,0,DT_RIGHT);
+        text(hardware?tr(L"可用硬件预览",L"Available sensors"):tr(L"等待可用数据",L"Waiting for data"),48,152,350,34,17,bg,1);
+        text(hardware?tr(L"仅显示已读取的项目",L"Only available readings are shown"):tr(L"勾选和排序已保留",L"Your selection and order are saved"),425,153,426,32,12,soft,0,DT_RIGHT);
         rect(48,195,802,1,gridLine);
         if(hardware){
             int cap=std::min(758*dpi_/p.hudWidth(),153*dpi_/p.hudHeight());
@@ -423,14 +455,14 @@ class View {
                 layer.blit(dc_,s(450)-layer.width()/2,s(283)-layer.height()/2);
             }
         }else{
-            text(m.prefs.enabled?L"等待传感器返回读数":L"硬件监控已关闭",49,237,802,42,17,bg,1,DT_CENTER);
-            text(m.prefs.enabled?L"部分项目需等待两次采样，也可以点击「编辑已选项」查看原因。":
-                L"打开下方「硬件监控」即可查看可用的硬件数据。",49,284,802,27,13,soft,0,DT_CENTER);
+            text(m.prefs.enabled?tr(L"等待传感器返回读数",L"Waiting for sensor readings"):tr(L"硬件监控已关闭",L"Hardware monitoring is off"),49,237,802,42,17,bg,1,DT_CENTER);
+            text(m.prefs.enabled?tr(L"部分项目需等待两次采样，也可以点击「编辑已选项」查看原因。",L"Some metrics need two samples. Open Edit metrics for details."):
+                tr(L"打开下方「硬件监控」即可查看可用的硬件数据。",L"Turn on Hardware below to view available sensor readings."),49,284,802,27,13,soft,0,DT_CENTER);
         }
         rect(48,371,802,1,gridLine);
-        text(m.needAccess?L"内置帧率采集权限不足":m.pid?L"等待游戏帧数据":m.automatic?L"正在等待前台游戏":L"请手动选择游戏",
+        text(m.needAccess?tr(L"内置帧率采集权限不足",L"Built-in capture needs more permissions"):m.pid?tr(L"等待游戏帧数据",L"Waiting for game frames"):m.automatic?tr(L"正在等待前台游戏",L"Waiting for a game in the foreground"):tr(L"请手动选择游戏",L"Select a game to begin"),
              48,381,802,27,13,m.needAccess?amber:mint,1);
-        text(m.status,48,410,802,30,13,soft);
+        text(m.status.text(),48,410,802,30,13,soft);
     }
     void drawPanel(const Model& m){
         rect(0,60,W,H-60,bg);session(m);
@@ -449,12 +481,14 @@ public:
         return hud_.render(m,m.output(),dpi_)&&hud_.layer().show(h,position);
     }
     void dropHud(){hud_.releaseSurface();}
-    void dpi(int value){if(dpi_!=value){clearFonts();dpi_=value;}}
+    void dpi(int value){if(dpi_!=value){clearFonts();landscape_.clear();dpi_=value;}}
     int s(int n)const{return MulDiv(n,dpi_,96);}
     int logical(int px)const{return MulDiv(px,96,dpi_);}
     RECT bounds(Box b)const{return {s(b.x),s(b.y),s(b.x+b.w),s(b.y+b.h)};}
     void paint(HDC dc,const Model& m,bool hud){
         if(hud){hud_.paint(dc,m,dpi_);return;}
+        if(fontLanguage_!=uiLanguage){clearFonts();fontLanguage_=uiLanguage;}
+        if(!m.editor.open)landscape_.clear();
         dc_=dc;
         int saved=SaveDC(dc_);SetBkMode(dc_,TRANSPARENT);
         header(m);

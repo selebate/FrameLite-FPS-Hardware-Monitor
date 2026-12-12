@@ -8,6 +8,7 @@ namespace fl::startup {
 struct Options {
     bool standalone=false;
     bool noElevate=false;
+    bool handoff=false;
 };
 
 // Parse only supported switches. A relaunch never forwards a user-provided
@@ -18,6 +19,7 @@ inline Options parse(int argc,const wchar_t* const* argv){
         const std::wstring_view arg=argv[i];
         if(arg==L"--standalone")options.standalone=true;
         if(arg==L"--no-elevate")options.noElevate=true;
+        if(arg==L"--handoff")options.handoff=true;
     }
     return options;
 }
@@ -40,7 +42,32 @@ inline bool elevated(){
     return yes;
 }
 inline const wchar_t* childArgs(bool standalone){
-    return standalone?L"--no-elevate --standalone":L"--no-elevate";
+    return standalone?L"--no-elevate --handoff --standalone":L"--no-elevate --handoff";
+}
+// The original UI thread owns the mutex through driver and ETW shutdown.
+// A runas child can wait for that owner, but must still acquire the same lock.
+class Instance {
+    HANDLE mutex_=nullptr;
+public:
+    Instance()=default;
+    Instance(const Instance&)=delete;
+    Instance& operator=(const Instance&)=delete;
+    ~Instance(){if(mutex_){ReleaseMutex(mutex_);CloseHandle(mutex_);}}
+    DWORD acquire(bool handoff,const wchar_t* name=L"Local\\FrameLite.Application"){
+        HANDLE h=CreateMutexExW(nullptr,name,0,SYNCHRONIZE|MUTEX_MODIFY_STATE);
+        if(!h)return GetLastError();
+        DWORD wait=WaitForSingleObject(h,handoff?30000:0);
+        if(wait==WAIT_OBJECT_0||wait==WAIT_ABANDONED){mutex_=h;return ERROR_SUCCESS;}
+        DWORD rc=wait==WAIT_TIMEOUT?ERROR_ALREADY_EXISTS:GetLastError();
+        CloseHandle(h);
+        return rc;
+    }
+};
+inline void activate(const wchar_t* cls){
+    HWND h=FindWindowW(cls,nullptr);
+    if(!h)return;
+    if(IsIconic(h))ShowWindowAsync(h,SW_RESTORE);
+    SetForegroundWindow(GetLastActivePopup(h));
 }
 enum class State { Full, Standard, HandedOff };
 struct Result {

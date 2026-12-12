@@ -97,7 +97,11 @@ try {
     & $cc @flags $Source
     if ($LASTEXITCODE) { throw "Compile failed for $Source" }
     $libs = @('kernel32.lib','user32.lib','gdi32.lib','msimg32.lib','comdlg32.lib','comctl32.lib','dwmapi.lib','advapi32.lib','bcrypt.lib','shell32.lib','psapi.lib')
-    & $linker /nologo /machine:x64 "/subsystem:$subsystem" /opt:ref /opt:icf /dynamicbase /nxcompat "/out:$Output" @objects @libs tdh.lib ole32.lib
+    $manifest = @()
+    if (!$Console) {
+        $manifest = @('/manifest:embed',"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")
+    }
+    & $linker /nologo /machine:x64 "/subsystem:$subsystem" /opt:ref /opt:icf /dynamicbase /nxcompat "/out:$Output" @manifest @objects @libs tdh.lib ole32.lib
     if ($LASTEXITCODE) { throw "Link failed for $Output" }
 } finally {
     $env:INCLUDE = $savedInclude

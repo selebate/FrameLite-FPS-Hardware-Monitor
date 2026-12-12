@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include "hud_style.h"
 
@@ -109,18 +110,29 @@ public:
         const int shift=std::max(1,MulDiv(1,dpi_,96));
         const int shadow=36+s.transparency;
         const int shadowStride=width_*shift;
-        for(int i=width_*height_-1;i>=0;--i){
-            DWORD mask=bits_[i]&0xffffffu,base=plate_[i];
-            if(i>=shadowStride){
-                DWORD m=bits_[i-shadowStride]&0xffffffu;
+        for(int y=height_-1;y>=0;--y){
+            auto* row=bits_+y*width_;
+            const DWORD* above=y>=shift?row-shadowStride:nullptr;
+            const auto* plate=plate_.data()+y*width_;
+            for(int x=0;x<width_;){
+                // Skip blank spans even on rows pierced by column dividers.
+                // Both masks must be empty to preserve the text's lower edge.
+                if(x+4<=width_){
+                    auto covered=[x](const DWORD* p){return p[x]|p[x+1]|p[x+2]|p[x+3];};
+                    if(!covered(row)&&(!above||!covered(above))){
+                        std::memcpy(row+x,plate+x,4*sizeof(DWORD));
+                        x+=4;
+                        continue;
+                    }
+                }
+                DWORD mask=row[x]&0xffffffu,base=plate[x];
+                DWORD m=above?above[x]&0xffffffu:0;
                 if(m)base=over(base,RGB(0,0,0),scale(std::max({m&255,(m>>8)&255,m>>16}),shadow));
-            }
-            if(mask){
                 if(auto a=mask&255)base=over(base,s.label,scale(a,225));
                 if(auto a=(mask>>8)&255)base=over(base,s.label,a);
                 if(auto a=mask>>16)base=over(base,s.value,a);
+                row[x++]=base;
             }
-            bits_[i]=base;
         }
     }
     bool show(HWND h,POINT at)const{
