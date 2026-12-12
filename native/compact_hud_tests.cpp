@@ -176,7 +176,7 @@ static void checkStableAnchors(bool strip){
     }
 }
 
-static void liveLanguageSwitch(){
+static void bilingualPreviewCache(){
     Model m;
     auto& p=m.prefs;
     p.enabled=true;
@@ -195,9 +195,51 @@ static void liveLanguageSwitch(){
             "English core labels retain the core number");
     CompactHud fresh;
     auto after=pixels(live);
-    require(after!=before&&after==pixels(fresh),"a live language switch resets all cached caption measurements");
+    require(after!=before&&after==pixels(fresh),"each language uses its own cached caption measurements");
     setLanguage(Language::Chinese);
-    require(before==pixels(live),"switching back restores the exact original layout");
+    require(before==pixels(live),"the Chinese preview retains its original layout");
+}
+
+static void checkSkins(){
+    Model m;
+    auto& p=m.prefs;
+    p.enabled=true;p.frames={FpsNow,Fps1,Fps01,FrameMs};
+    p.order={GpuTemp,GpuLoad,GpuWatts,CpuLoad,CpuFreq,CpuTemp,RamUsed};
+    p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    CompactHud hud;
+    for(bool strip:{false,true})for(int dpi:{74,144,192}){
+        p.singleRow=strip;
+        auto render=[&](Skin skin,int fade){
+            p.style.skin=skin;p.style.transparency=fade;
+            require(hud.render(m,p,dpi,true),"skin appearance preview");
+            const auto& layer=hud.layer();
+            int w=layer.width(),h=layer.height();
+            require(w==MulDiv(p.hudWidth(),dpi,96)&&h==MulDiv(p.hudHeight(),dpi,96),
+                    "skin preserves bounds");
+            require(layer.pixels()[0]==0&&layer.pixels()[w-1]==0,"transparent skin corners");
+            require((layer.pixels()[w/2]>>24)==DWORD(MulDiv(100-fade,255,100)),
+                    "specular highlights respect background transparency");
+            return std::vector<DWORD>(layer.pixels(),layer.pixels()+w*h);
+        };
+        auto plain=render(Skin::Classic,36);
+        std::vector<DWORD> prev;
+        for(auto skin:{Skin::Glass,Skin::Midnight,Skin::Terracotta}){
+            auto sample=render(skin,36);
+            require(sample!=prev&&sample!=plain&&sample==render(skin,36),"cached strip updates on material change");
+            for(size_t i=0;i<sample.size();++i){
+                auto pixel=sample[i],a=pixel>>24;
+                require((pixel&255)<=a&&((pixel>>8)&255)<=a&&((pixel>>16)&255)<=a,"skin premultiplied alpha");
+                for(auto text:{0xffff0000u,0xff00ff00u})require((plain[i]==text)==(pixel==text),"skin retains glyph positions");
+            }
+            auto background=p.style.background;
+            p.style.background=RGB(198,169,102);
+            require(render(skin,36)!=sample,"skin reacts to custom background colors");
+            p.style.background=background;
+            require(render(skin,0)!=sample&&render(skin,100)==render(Skin::Classic,100),"fully transparent skin hides rims");
+            require(render(Skin::Classic,36)==plain,"restoring classic restores original pixels");
+            prev=std::move(sample);
+        }
+    }
 }
 
 static void checkShadowSpans(){
@@ -300,6 +342,65 @@ static void checkGroupedRendering(){
     }
 }
 
+// Measure the actual colored text pixels. The alpha-only shadows, separators
+// and transparent background do not contribute to the bounds of a run.
+static void checkOpticalCenters(){
+    Model m;
+    auto& p=m.prefs;
+    p.enabled=true;p.columns=3;
+    p.frames={FpsNow,Fps1,Fps01,FrameMs};
+    p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,
+             CpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,RamUsed};
+    p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
+    CompactHud hud;
+    for(int dpi:{74,96,120,144,155,168,192,355})for(int spacing=0;spacing<3;++spacing){
+        p.spacing=spacing;
+        const auto& g=p.geometry();
+        auto px=[&](int v){return MulDiv(v,dpi,96);};
+        auto& layer=hud.layer();
+        auto check=[&](int x,int y,int w,int h,bool badge,bool unit){
+            int top=px(y),bottom=px(y+h);
+            int first[]={bottom,bottom,bottom},last[]={-1,-1,-1};
+            for(int j=px(x);j<px(x+w);++j)for(int k=top;k<bottom;++k){
+                auto pixel=layer.pixels()[k*layer.width()+j];
+                int part=(pixel&0xff0000u)>0x100000?1:(pixel&0xff00u)>0x1000?(last[1]<0?0:2):-1;
+                if(part<0)continue;
+                first[part]=std::min(first[part],k);last[part]=std::max(last[part],k);
+            }
+            for(int i=0;i<(badge?1:unit?3:2);++i){
+                require(last[i]>=first[i],"expected a visible caption, number, unit or device badge");
+                // Allow half a pixel for placement and another for hinting.
+                require(std::abs(first[i]+last[i]+1-top-bottom)<=2,"visible glyphs centered in row");
+            }
+        };
+        p.singleRow=true;
+        require(hud.render(m,p,dpi,true),"centered single row");
+        p.stripLayout([&](int slot,int x,int w,bool device){
+            if(device)check(x-g.device,g.pad,g.device,g.frameStep,true,false);
+            check(x,g.pad,w,g.frameStep,false,slot>=FrameMs);
+        });
+        p.singleRow=false;
+        require(hud.render(m,p,dpi,true),"centered group rows");
+        const DeviceRows rows(p.order,p.columns);
+        int y=g.pad+g.frameStep;
+        for(int r=0;r<rows.rows;++r){
+            int start=rows.begin[r];
+            if(rows.groupBegin(start)==start){
+                y+=g.gap;
+                bool paired=rows.rowOf[rows.groupEnd(start)-1]-r==1;
+                check(g.pad,y,g.device,paired?2*g.rowStep:g.rowStep,true,false);
+            }
+            int span=p.hudWidth()-2*g.pad-g.device;
+            for(int i=start;i<rows.begin[r+1];++i){
+                int col=i-start;
+                check(g.pad+g.device+span*col/rows.columns,y,
+                      span*(col+1)/rows.columns-span*col/rows.columns,g.rowStep,false,true);
+            }
+            y+=g.rowStep;
+        }
+    }
+}
+
 static void checkStripGaps(){
     Model m;
     auto& p=m.prefs;
@@ -334,7 +435,6 @@ static void checkStripGaps(){
 static void singleRowRendering(){
     Model m;
     auto& p=m.prefs;
-    p.language=uiLanguage;
     p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
     const std::vector<FrameId> frames={Fps01,FrameMs,FpsAverage,FpsNow,LongestMs,Fps1};
     p.order={VramFreq,CpuFreq,RamUsed,VramTemp,Dimm4,EffectiveLast};
@@ -486,7 +586,7 @@ int main(){
             require(p.mask()==allSensors,"interleaved test covers every sensor");
         }
     }
-    liveLanguageSwitch();
+    bilingualPreviewCache();
     for(auto language:{Language::English,Language::Chinese}){
         setLanguage(language);
         checkFrameRendering();
@@ -494,7 +594,9 @@ int main(){
         checkStableAnchors(true);
         checkGroupedRendering();
         checkStripGaps();
+        checkOpticalCenters();
         singleRowRendering();
+    checkSkins();
     }
     checkShadowSpans();
     p.spacing=1;
@@ -605,5 +707,5 @@ int main(){
     SelectObject(dc,original);
     DeleteObject(bmp);
     DeleteDC(dc);
-    std::puts("HUD: live Chinese/English switch, grouped and single-row pixel order, 3 spacing levels, fixed captions and units, stable device rows, 1-60 sensors, 2-4 columns, isolated missing values, 7 DPI levels, alpha, sparse shadows, glyph heights, clipped repaints and GDI reuse passed.");
+    std::puts("HUD: Chinese/English glyph cache, grouped and single-row pixel order, 3 spacing levels, fixed captions and units, stable device rows, 1-60 sensors, 2-4 columns, isolated missing values, optical centers at 8 DPI levels, alpha, sparse shadows, glyph heights, clipped repaints and GDI reuse passed.");
 }

@@ -8,18 +8,27 @@ using namespace fl;
 // Emulate a blocked ProcessTrace, including its final delivery during Stop.
 struct TestCore {
     inline static std::atomic<int> sessions{0}, opens{0}, readers{0};
-    inline static std::atomic<bool> refuse{false};
+    inline static std::atomic<bool> refuse{false},silent{false};
+    inline static std::atomic<int> flushes{0};
+    inline static HANDLE flushGate=nullptr;
+    ULONGLONG started=0;
     HANDLE done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     std::vector<Submission> delivered;
     ULONG open(DWORD id,const wchar_t*,bool){
         ++opens;
         if(refuse)return ERROR_ACCESS_DENIED;
         ++sessions;
-        delivered.push_back({id,101,10000,false});
+        started=GetTickCount64();
+        if(!silent)delivered.push_back({id,101,10000,false});
         return ERROR_SUCCESS;
     }
     void include(DWORD){}
     void exclude(DWORD){}
+    void flushFirstBatch(){
+        assert(GetTickCount64()-started>=160);
+        ++flushes;
+        if(flushGate)assert(WaitForSingleObject(flushGate,1500)==WAIT_OBJECT_0);
+    }
     uint64_t frequency()const{return 1000000;}
     ULONG process(){
         ++readers;
@@ -42,6 +51,70 @@ struct TestCore {
 template<class F>void waitFor(F ready){
     for(int i=0;i!=500;++i){if(ready())return;Sleep(3);}
     std::puts("TIMEOUT");std::abort();
+}
+
+static void earlyDelivery(){
+    // Exercise control argument selection without creating a live ETW session.
+    TraceIdentity local(3);
+    PMTraceSession mock{};
+    mock.mTraceHandle=23;
+    int calls=0;
+    auto control=[&](TRACEHANDLE handle,const wchar_t* name,EVENT_TRACE_PROPERTIES* p,ULONG code){
+        ++calls;
+        assert(handle==17&&!name&&code==EVENT_TRACE_CONTROL_FLUSH);
+        assert(IsEqualGUID(p->Wnode.Guid,local.guid)&&p->LoggerNameOffset>=sizeof(*p)&&
+            p->LogFileNameOffset>p->LoggerNameOffset&&p->Wnode.BufferSize>p->LogFileNameOffset);
+        return ERROR_ACCESS_DENIED; // optional optimization must not terminate a trace
+    };
+    mock.mSessionHandle=17;
+    TraceIdentity::flush(mock,local.guid,control);
+    mock.mIsRealtimeSession=true;mock.mSessionHandle=0;
+    TraceIdentity::flush(mock,local.guid,control);
+    assert(!calls); // offline and consumer-only
+    mock.mSessionHandle=17;
+    TraceIdentity::flush(mock,local.guid,control);
+    assert(calls==1);
+
+    std::vector<Submission> batch;
+    uint64_t freq=0,gen=0;
+    TestCore::flushes=0;
+    {
+        BasicPresent<TestCore> fast;
+        fast.request(0,7,false);
+        waitFor([&]{return !fast.poll(batch,freq,gen)&&!batch.empty();});
+        Sleep(270);
+        assert(!TestCore::flushes); // first PID data already drained
+    }
+    TestCore::silent=true;
+    TestCore::flushGate=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    assert(TestCore::flushGate);
+    {
+        BasicPresent<TestCore> probe;
+        probe.request(0,7,false);
+        waitFor([&]{return TestCore::flushes==1;});
+        // Poll must not wait behind the slow mock ControlTraceW.
+        assert(!probe.poll(batch,freq,gen)&&freq&&batch.empty());
+        SetEvent(TestCore::flushGate);
+        Sleep(270);
+        assert(TestCore::flushes==1);
+        probe.request(7,8,false); // ongoing capture plus a second candidate
+        Sleep(270);
+        assert(TestCore::flushes==1);
+    }
+    CloseHandle(TestCore::flushGate);TestCore::flushGate=nullptr;
+    {
+        BasicPresent<TestCore> manual,extended,promoted;
+        manual.request(7,0,false);
+        extended.request(0,7,true);
+        promoted.request(0,8,false);
+        waitFor([&]{return TestCore::readers==3;});
+        promoted.request(8,0,false); // manual selection during a pending trial
+        Sleep(270);
+        assert(TestCore::flushes==1);
+    }
+    TestCore::silent=false;
+    assert(!TestCore::sessions&&!TestCore::readers);
+    std::puts("Early delivery: silent automatic trial once, no waiting in poll, no active, fast or offline flush.");
 }
 
 static void recoverOrphan(){
@@ -70,6 +143,19 @@ int main(){
     d.reject(2,400);
     assert(!d.ready(2,nullptr,8000)&&d.ready(2,nullptr,20400));
     assert(!d.ready(0,nullptr,21000));
+    auto game=reinterpret_cast<HWND>(17),other=reinterpret_cast<HWND>(19);
+    assert(d.focus(7,game)&&d.ready(7,game,21010,true));
+    d.reject(7,21020,true);
+    assert(!d.focus(7,game)&&!d.ready(7,game,22519,true));
+    assert(d.ready(7,game,22520,true));
+    d.reject(7,22520,true);
+    assert(d.retry==27520&&d.focus(8,other));
+    // A focus change never fabricates intervals. It merely permits a fresh trial.
+    assert(d.cooling(7,game,22600)&&d.focus(7,game)&&d.ready(7,game,22601,true));
+    d.reject(7,22602);
+    assert(!d.ready(7,game,22700,true)&&!d.ready(7,other,22701));
+    assert(d.ready(7,other,23051)&&!d.ready(0,nullptr,23052,true));
+    std::puts("Late start: immediate engine checks, quiet-window retry and focus return passed.");
     FrameTarget active,pending;
     active.begin(7,1000);pending.begin(8,1000);
     for(unsigned i=0;i<8;++i){
@@ -114,5 +200,6 @@ int main(){
         assert(!TestCore::sessions&&!TestCore::readers);
     }
     controller.shutdown();
+    earlyDelivery();
     std::puts("Capture lifecycle passed: idle, foreground, backoff, two PIDs, reset, privilege refusal, 30 stops and tail cutoff.");
 }

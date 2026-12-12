@@ -2,7 +2,9 @@
 
 [项目说明](README.md) · [使用手册](docs/USAGE.md) · [Build instructions in English](README.en.md#build-from-source)
 
-如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
+如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
+
+FrameLite 每次启动都读取当前用户的 Windows 显示语言。中文环境显示简体中文，其他环境显示英语。[窗口布局](docs/USAGE.md#语言与窗口布局)随尺寸变化，[皮肤](docs/USAGE.md#皮肤选择)与悬浮窗设置即时生效并自动保存，支持[单行拖动排序](docs/images/single-order.png)。[采集设置](docs/USAGE.md#采集与刷新)保留「应用更改」和「取消」。
 
 ## 编译环境
 
@@ -34,7 +36,7 @@
 
 1. 只运行 `.\build.ps1` 也能编译并将程序复制到根目录。若旧版正在运行，先退出，或使用 `-StageOnly`。生成的 EXE 旁边需要保留 `vendor\PawnIO` 才能使用对应的可选模块。
 2. 普通编译和 `-Test` 不联网。无本地上游跟踪样本时，测试会明确提示跳过 ETL 回放，仍运行其余测试。选择 `-FetchGold` 后可下载固定提交的 4 个文件到 `build\upstream\Tests\Gold`，逐个检查 SHA-256，供后续离线复用。源码和运行包均不包含原始 ETL。
-3. `tests\ui.ps1` 需要 .NET Framework 4.x 的 C# 编译器。它会启动单独的隐藏测试窗口，使用测试配置，不要求启动真实游戏或管理员提权。部分测试会检查 Windows 桌面合成状态。
+3. `tests\ui.ps1` 需要 .NET Framework 4.x 的 C# 编译器。它会启动单独的隐藏测试窗口，使用测试配置，不要求启动真实游戏或管理员提权。测试先核对当前 Windows 显示语言与标题，再分别验证中英文界面和指标搜索，无需修改系统语言。部分测试会检查 Windows 桌面合成状态。
 4. `package.ps1` 先编译并运行本地测试，再通过文件清单生成 `dist\FrameLite-source.zip`、`dist\FrameLite-windows-x64.zip` 和 `dist\SHA256SUMS.txt`。可加 `-FetchGold`。它不会提交、推送或上传，也不会打包个人 INI、报告、备份或本地构建缓存。
 5. 在 `dist` 目录执行以下命令，输出的两行 SHA-256 应与 `SHA256SUMS.txt` 一致。
 

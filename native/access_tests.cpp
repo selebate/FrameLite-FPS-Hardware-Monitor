@@ -4,6 +4,7 @@
 #define FRAMELITE_TEST
 #endif
 #include "startup_access.h"
+#include "overlay_target.h"
 #include "view.h"
 #include <cstdio>
 #include <cstdlib>
@@ -239,7 +240,17 @@ static void frameSources(){
     }
 }
 
+static void overlayVisibility(){
+    for(bool master:{false,true})for(bool foreground:{false,true})for(bool keep:{false,true})
+        for(bool active:{false,true})for(bool metrics:{false,true}){
+            bool visible=OverlayTarget::allowed(master,foreground,keep,active,metrics);
+            if(!master||!active||!metrics)check(!visible,"no overlay when disabled, stopped or empty");
+            else check(visible==(foreground||keep),"foreground and optional desktop retention");
+        }
+}
+
 int main(){
+    overlayVisibility();
     startupDecisions();singleInstance();projectedSensors();singleRowProjection();pagesAndMasks();frameSources();
     std::puts("Access: simulated startup consent, retry isolation, sensor visibility, grouped and single-row HUD, hit targets, paging, ETW/RTSS and settings passed.");
 }

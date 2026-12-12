@@ -6,14 +6,22 @@
 #include <string_view>
 
 namespace fl {
+// The IDs are part of the INI format. Glass was originally a yes/no flag.
+enum class Skin { Classic=0, Glass=1, Midnight=2, Terracotta=3 };
+inline bool decodeSkin(std::string_view s,Skin& out,bool legacy=false){
+    if(s.size()!=1||s[0]<'0'||s[0]>(legacy?'1':'3'))return false;
+    out=Skin(s[0]-'0');
+    return true;
+}
 struct HudStyle {
     int x=1000,y=0;        // Thousandths of the travel remaining on each axis.
     int size=13,transparency=26,inset=10;
     COLORREF value=RGB(245,249,252),label=RGB(178,201,214),background=RGB(13,23,34);
+    Skin skin=Skin::Classic;
 
     bool operator==(const HudStyle& b) const {
         return x==b.x&&y==b.y&&size==b.size&&transparency==b.transparency&&inset==b.inset&&
-               value==b.value&&label==b.label&&background==b.background;
+               value==b.value&&label==b.label&&background==b.background&&skin==b.skin;
     }
     bool operator!=(const HudStyle& b) const {return !(*this==b);}
 
@@ -33,7 +41,8 @@ struct HudStyle {
         return "\r\n[HUD]\r\nHudX="+std::to_string(x)+"\r\nHudY="+std::to_string(y)+
             "\r\nHudSize="+std::to_string(size)+"\r\nHudTransparency="+std::to_string(transparency)+
             "\r\nHudInset="+std::to_string(inset)+"\r\nHudValue="+hex(value)+
-            "\r\nHudLabel="+hex(label)+"\r\nHudBackground="+hex(background)+"\r\n";
+            "\r\nHudLabel="+hex(label)+"\r\nHudBackground="+hex(background)+
+            "\r\nHudSkin="+std::to_string(int(skin))+"\r\n";
     }
     bool decodeLine(std::string_view row){
         if(row.substr(0,3)!="Hud")return false;
@@ -44,6 +53,7 @@ struct HudStyle {
         if(key=="HudValue")return parseColor(s,value);
         if(key=="HudLabel")return parseColor(s,label);
         if(key=="HudBackground")return parseColor(s,background);
+        if(key=="HudSkin"||key=="HudGlass")return decodeSkin(s,skin,key=="HudGlass");
         if(s.empty()||s.size()>4)return false;
         int n=0;
         for(char c:s){

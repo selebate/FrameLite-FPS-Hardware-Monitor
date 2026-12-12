@@ -6,7 +6,6 @@ using namespace fl;
 static void renderLanguage(Language language){
     setLanguage(language);
     Model m;
-    m.prefs.language=language;
     View view;
     m.duration=522;m.pid=123;m.name=L"ApexDrive.exe";m.r.game={248,248,164,132,4.03};
     m.r.worstMs=24.8;m.r.average=239.6;m.r.count=28752;m.r.seconds=120;m.r.stale=false;
@@ -39,6 +38,35 @@ static void renderLanguage(Language language){
         paint(L"home");
         m.prefs.exportOnEnd=true;
         paint(L"auto-export");
+        m.skin.begin();paint(L"skins-classic");
+        m.skin.choose(SkinPicker::Glass,m.prefs);paint(L"skins");
+        m.skin={};
+        for(auto material:{Skin::Midnight,Skin::Terracotta}){
+            bool night=material==Skin::Midnight;
+            m.prefs.windowSkin=m.prefs.style.skin=material;
+            m.page=night?PageLayout{1312,752}:PageLayout{680,726};
+            paint(night?L"midnight-home":L"terracotta-home");
+            paint(night?L"midnight-hud":L"terracotta-hud",true);
+            m.rate.begin(m.prefs.refresh);paint(night?L"capture-wide":L"capture-narrow");m.rate.open=false;
+            m.editor.begin(m.prefs);m.editor.styling=true;
+            paint(night?L"midnight-style":L"terracotta-style");
+            m.editor.styling=false;m.editor.change(SensorEditor::GpuTab);
+            paint(night?L"midnight-editor":L"terracotta-editor");
+            m.secondPane=true;paint(night?L"order-wide":L"order-narrow");
+            m.editor.styling=true;paint(night?L"colors-wide":L"colors-narrow");
+            m.editor.open=false;m.page={};m.secondPane=false;
+        }
+        m.prefs.windowSkin=m.prefs.style.skin=Skin::Glass;
+        paint(L"glass-home");
+        paint(L"glass-hud",true);
+        m.editor.begin(m.prefs);m.editor.styling=true;
+        m.editor.draft.keepOverlay=true;
+        m.editor.draft.oledShift=true;
+        paint(L"glass-style");
+        m.editor.styling=false;m.editor.change(SensorEditor::GpuTab);
+        m.editor.locate(FrameCount+int(GpuVolts));paint(L"glass-editor");
+        m.editor.open=false;
+        m.prefs=sample;
         m.prefs.exportOnEnd=false;
         paint(L"hud",true);
         m.prefs.singleRow=true;
@@ -47,6 +75,7 @@ static void renderLanguage(Language language){
         paint(L"single-row",true);
         m.editor.begin(m.prefs);m.editor.styling=true;
         paint(L"single-style");
+        m.editor.draft.keepOverlay=true;
         m.editor.appearance.inspectX=260;
         paint(L"single-detail");
         m.editor.styling=false;paint(L"single-order");
@@ -55,6 +84,7 @@ static void renderLanguage(Language language){
         m.prefs.frames={FpsNow,Fps1,Fps01};
         m.prefs.spacing=1;
         paint(L"strip",true);
+        m.prefs.style.skin=Skin::Glass;paint(L"glass-strip",true);
         m.prefs=sample;
         m.prefs.spacing=0;paint(L"compact",true);
         m.prefs.spacing=2;paint(L"wide",true);

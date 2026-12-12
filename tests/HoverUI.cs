@@ -1,4 +1,4 @@
-// Only for the cloaked build/hover-bench.exe --refresh-test fixture.
+// Only for the cloaked build/hover-bench.exe language fixtures.
 // All input is directed to the test HWND. There is no global mouse or key input.
 using System;
 using System.Diagnostics;
@@ -242,13 +242,29 @@ internal static class HoverUI
     }
     private static void DragPreview(int fromX, int fromY, int toX, int toY)
     {
+        string before=File.ReadAllText(Ini);
         Send(0x0201, 1, PointAt(fromX, fromY));
         Send(0x0200, 1, PointAt(toX, toY));
+        Check(File.ReadAllText(Ini)==before,"Reorder wrote preferences before release");
         Send(0x0202, 0, PointAt(toX, toY));
         Leave();
         Check(Counters()[3] == 0, "Stale row or preview after drag");
     }
     private static void DragFrame(int fromX, int toX) { DragPreview(fromX, 201, toX, 201); }
+    private static void Escape()
+    {
+        Send(0x0100,0x1b,0);
+        Leave();
+        Send(PaintProbe,0,0);
+    }
+    private static void Back(bool escape=false)
+    {
+        string saved=File.ReadAllText(Ini);
+        Check(Owns(GetDlgItem(panel,312)),"Back expected an active overlay editor");
+        if(escape)Escape();else Click(810,660);
+        Check(GetDlgItem(panel,312)==IntPtr.Zero && File.ReadAllText(Ini)==saved,
+              "Leaving the overlay editor failed or changed saved preferences");
+    }
     private static void CheckEditor()
     {
         string saved = File.ReadAllText(Ini);
@@ -260,49 +276,61 @@ internal static class HoverUI
         DragPreview(327,575,327,218);
         Check(Difference(editor,Snapshot(null,312))==0,"Scroll thumb did not return to the first row");
         Console.WriteLine("Native EDIT cue banner and catalogue scroll thumb passed.");
+        Check(File.ReadAllText(Ini)==saved,"Opening and scrolling the catalogue wrote settings");
         DragFrame(470, 580);
+        Check(File.ReadAllText(Ini).Contains("Metrics=low1,fps,low01,avg"),"Frame order not saved on drop");
         Check(Difference(editor, Snapshot(null, 312)) > 300, "Frame preview drag did not move the first item");
         DragFrame(580, 470);
         Check(Difference(editor, Snapshot(null, 312)) == 0, "Frame preview drag did not restore its order");
         Click(205, 200);
         Check(Difference(editor, Snapshot(null, 312)) > 300, "CPU category did not open");
         Sweep("CPU", "hover-cpu.png", 312);
-        Click(55, 200);
-        Search("显存温度");
-        Click(75, 236);
-        Check(File.ReadAllText(Ini) == saved, "Unapplied editor draft wrote the test settings");
-        Click(685, 660);
+        Click(105,200);
+        saved=File.ReadAllText(Ini);
+        Check(saved.Contains("Metrics=fps,low1,low01,avg") &&
+              saved.Contains("Order=gpu.usage,cpu.usage,gpu.temp,ram.used,gpu.power,gpu.memory"),
+              "Frame round trip affected legacy device order");
+        Click(70,660);Click(170,660);
+        Check(SearchShown() && File.ReadAllText(Ini)==saved,"A former clear target still clears FPS");
+        Click(75,344);
+        string fewer=saved.Replace("Metrics=fps,low1,low01,avg","Metrics=fps,low1,low01");
+        Check(File.ReadAllText(Ini)==fewer,"Unchecking one FPS metric did not save immediately");
+        Click(685,660);
+        Check(SearchShown() && File.ReadAllText(Ini)==fewer,"Retired cancel target closed the editor or discarded the click");
+        Back(true);
+        Click(324,30);Click(105,200);Click(75,344);
+        Check(File.ReadAllText(Ini)==saved,"Restoring one FPS metric changed other settings");
+        Back();
         Page();
-        Check(GetDlgItem(panel,312) == IntPtr.Zero && File.ReadAllText(Ini) == saved,
-              "Cancel retained an edit control or wrote preferences");
     }
-    private static void CheckApply()
+    private static void CheckImmediateMetrics()
     {
         Click(324, 30);
-        Check(Field(312) == "", "Search text survived a cancelled edit");
+        Check(Field(312) == "", "Search text survived leaving the editor");
         DragFrame(470, 580);
         Click(105, 200); // frame category
         Click(75, 344);  // turn off recording average
         Click(55, 200);
         Search("显存温度");
         Click(75, 236);
+        Check(File.ReadAllText(Ini).Contains("gpu.memtemp") && File.ReadAllText(Ini).Contains("Enabled=1"),
+              "Selecting a hardware metric failed to enable and save it immediately");
         Click(657, 436);  // move the new GPU metric ahead of VRAM usage
         Click(682, 553);
         Snapshot("hover-preview.png", 312);
-        Click(810, 660);
-        Page();
-        Check(GetDlgItem(panel,312) == IntPtr.Zero, "Apply did not dismiss the editor");
         string saved = "\n" + File.ReadAllText(Ini).Replace("\r", "") + "\n";
         Check(saved.Contains("\nMetrics=low1,fps,low01\n") &&
               saved.Contains("\nOrder=gpu.usage,gpu.temp,gpu.power,gpu.memtemp,gpu.memory,cpu.usage,ram.used\n") &&
               saved.Contains("\nColumns=2\n") && saved.Contains("\nEnabled=1\n"),
               "Editor selection, drag, filtering, promotion, columns or automatic enable failed: " + saved);
+        Back();
+        Page();
         Click(132, 489);
         Check(File.ReadAllText(Ini).Contains("Enabled=0"), "Hardware master did not turn off");
         Click(132, 489);
         Check("\n" + File.ReadAllText(Ini).Replace("\r", "") + "\n" == saved,
               "Hardware master lost the edited settings");
-        Console.WriteLine("Search, frame selection, preview drag, hardware order, columns, apply and master toggle passed.");
+        Console.WriteLine("Immediate search selection, frame drag, hardware order, columns and master toggle passed.");
     }
     private static void CheckDeviceGroups()
     {
@@ -312,8 +340,9 @@ internal static class HoverUI
         const string gpu = "gpu.temp,gpu.usage,gpu.power,gpu.memtemp,gpu.memory";
         Click(324, 30);
         DragPreview(second, row1, first, row1); // swap within GPU
+        Check(File.ReadAllText(Ini).Contains("Order="+gpu),"GPU metric reordering was not saved on release");
         DragPreview(first, row1+2*pitch, first, row1+3*pitch); // GPU tail onto CPU
-        Click(810, 660);
+        Back();
         string saved = "\n" + File.ReadAllText(Ini).Replace("\r", "") + "\n";
         Check(saved.Contains("\nOrder=cpu.usage," + gpu + ",ram.used\n"),
               "Dragging across the GPU boundary split the group or changed its internal order: " + saved);
@@ -323,7 +352,7 @@ internal static class HoverUI
         Click(657, 436);         // move the entire GPU group ahead of CPU
         Click(first, row1+4*pitch); // RAM on its own fifth row
         Click(657, 436);         // RAM ahead of CPU
-        Click(810, 660);
+        Back();
         saved = "\n" + File.ReadAllText(Ini).Replace("\r", "") + "\n";
         Check(saved.Contains("\nOrder=" + gpu + ",ram.used,cpu.usage\n") &&
               saved.Contains("\nMetrics=low1,fps,low01\n"), "Device group promotion or separate RAM row failed: " + saved);
@@ -345,9 +374,11 @@ internal static class HoverUI
     private static void DragControl(int x, int y, int toX, int toY)
     {
         // Send only local client messages. Do not move the actual pointer.
+        string before=File.ReadAllText(Ini);
         Send(0x0201, 1, PointAt(x, y));
         for (int i = 1; i <= 8; ++i)
             Send(0x0200, 1, PointAt(x + (toX-x)*i/8, y + (toY-y)*i/8));
+        Check(File.ReadAllText(Ini)==before,"Dragging an appearance control saved before mouse-up");
         Send(0x0202, 0, PointAt(toX, toY));
         Leave();
         Check(Counters()[3] == 0, "Appearance drag left stale pixels");
@@ -369,22 +400,31 @@ internal static class HoverUI
         byte[] initial = Sweep("Appearance", "hover-appearance.png");
         Click(139, 576); // bottom right
         Check(RegionDifference(initial, Snapshot(null), 24, 163, 534, 438) > 100, "Anchor did not move the HUD preview");
+        Check(Hud("HudY")=="1000","Bottom-right anchor did not persist");
         Click(842, 313);
+        Check(Hud("HudSize")=="14","Font size step did not persist");
         DragControl(648, 578, 575, 578);
-        Check(File.ReadAllText(Ini) == saved, "Unapplied appearance settings changed the test INI");
+        string adjusted=File.ReadAllText(Ini);
+        Check(Hud("HudTransparency")=="0","Transparency slider did not persist on release");
+        byte[] changed=Snapshot(null);
         Click(685, 660);
-        Check(File.ReadAllText(Ini) == saved, "Cancel wrote the appearance draft");
+        Check(Owns(GetDlgItem(panel,312)) && File.ReadAllText(Ini)==adjusted,"Old appearance Cancel target is active");
+        Back(true);
 
         OpenAppearance();
-        Check(RegionDifference(initial, Snapshot(null), 24, 163, 534, 438) == 0, "Cancelled preview was not restored");
+        Check(RegionDifference(changed, Snapshot(null), 24, 163, 534, 438)==0,"Escape lost the changed preview");
+        Click(665,94);
+        Check(File.ReadAllText(Ini)==saved && RegionDifference(initial,Snapshot(null),24,163,534,438)==0,
+              "Reset style did not restore the original preview and settings");
         Click(99, 539); // center on both axes
         Click(842, 313);
         DragControl(648, 578, 575, 578);
+        adjusted=File.ReadAllText(Ini);
         Click(221, 91);
         Check(SearchShown(), "Switching to display items did not restore search");
         Click(356, 91);
-        Check(!SearchShown() && File.ReadAllText(Ini) == saved, "Changing tabs applied an appearance draft");
-        Click(810, 660);
+        Check(!SearchShown() && File.ReadAllText(Ini)==adjusted,"Changing tabs changed saved appearance settings");
+        Back();
         Check(Hud("HudX") == "500" && Hud("HudY") == "500" && Hud("HudSize") == "14" &&
               Hud("HudTransparency") == "0", "Center anchor, larger font or opaque background was not saved");
 
@@ -393,26 +433,28 @@ internal static class HoverUI
         byte[] anchored = Snapshot(null);
         DragControl(48, 187, 129, 244);
         Check(RegionDifference(anchored, Snapshot(null), 24, 163, 534, 438) > 100, "Free drag did not move the preview");
+        int x = int.Parse(Hud("HudX")), y = int.Parse(Hud("HudY"));
+        Check(x > 0 && x < 1000 && y > 0 && y < 1000, "Dragged HUD coordinates not saved: " + x + "," + y);
         Click(676, 209); // second preset, not a color chooser
+        Check(Hud("HudValue")=="87F5D8" && Hud("HudLabel")=="C6E3DE" && Hud("HudBackground")=="082124",
+              "Mint colors did not persist immediately");
         DragControl(670, 313, 803, 313);
         Click(585, 313); // decrease the maximum size by one step
         DragControl(575, 578, 850, 578);
         Snapshot("hover-appearance-custom.png");
-        Click(810, 660);
-        int x = int.Parse(Hud("HudX")), y = int.Parse(Hud("HudY"));
-        Check(x > 0 && x < 1000 && y > 0 && y < 1000, "Dragged HUD coordinates not saved: " + x + "," + y);
+        Back();
         Check(Hud("HudSize") == "23" && Hud("HudTransparency") == "100", "Font or transparency slider endpoint");
         Check(Hud("HudValue") != "F5F9FC" || Hud("HudLabel") != "B2C9D6" || Hud("HudBackground") != "0D1722",
               "Second theme did not change HUD colors");
 
         OpenAppearance();
         Click(665, 94);
-        Click(810, 660);
+        Back();
         Check(Hud("HudX") == "1000" && Hud("HudY") == "0" && Hud("HudInset") == "10" &&
               Hud("HudSize") == "13" && Hud("HudTransparency") == "26" && Hud("HudValue") == "F5F9FC" &&
               Hud("HudLabel") == "B2C9D6" && Hud("HudBackground") == "0D1722", "HUD defaults not restored");
         Check(File.ReadAllText(Ini) == saved, "Resetting appearance changed metric order or other saved settings");
-        Console.WriteLine("Appearance: cancel, sub-tabs, anchors, free drag ({0},{1}), theme, font, transparency and defaults passed.", x, y);
+        Console.WriteLine("Instant appearance, Back and Esc, sub-tabs, anchors, free drag ({0},{1}), theme, font, transparency and defaults passed.", x, y);
     }
     private static void CheckChartHover(byte[] chart, int x)
     {
@@ -430,14 +472,14 @@ internal static class HoverUI
         Click(105,200);
         // The selected order in this fixture starts with 1% Low.
         Check(Difference(opened,Snapshot(null,312))==0,"Did not enter the selected frame category");
-        Click(685,660);Click(492,198);
+        Back();Click(492,198);
         Check(Difference(opened,Snapshot(null,312))>100,"Did not locate the metric clicked on the overview");
         Search("显存温度");Click(222,162);
         Check(Field(312)=="","Clear search action");
-        Click(685,660);
+        Back();
         Click(238,538);
         Check(SearchShown(),"Hardware readout did not open editor");
-        Click(685,660);
+        Back();
         Click(800,490);
         Check(!SearchShown(),"Direct appearance action retained search");
         byte[] normal=Snapshot(null);
@@ -445,26 +487,30 @@ internal static class HoverUI
         Check(RegionDifference(normal,Snapshot(null),24,163,534,438)>100,"No compact layout in style preview");
         Click(501,138);
         Check(RegionDifference(normal,Snapshot(null),24,163,534,438)>100,"No spacious layout in style preview");
-        Click(685,660);
-        Check(File.ReadAllText(Ini)==saved,"Cancelling style layout changed saved preferences");
+        Check(Hud("HudSpacing")=="2","Roomy appearance spacing was not saved immediately");
+        Click(435,138);
+        Check(File.ReadAllText(Ini)==saved,"Spacing round trip changed saved preferences");
+        Back();
         Click(680,490);
         Check(SearchShown(),"Edit selected entries");
         byte[] regular=Snapshot(null,312);
         Click(822,496);
         Check(RegionDifference(regular,Snapshot(null,312),352,180,875,409)>100,"No visual spacing change");
-        Click(810,660);
-        Check(Hud("HudSpacing")=="2","Wide spacing not applied");
-        Click(324,30);Click(659,496);Click(685,660);
-        Check(Hud("HudSpacing")=="2","Cancel changed spacing");
-        Click(324,30);Click(741,496);Click(810,660);
+        Check(Hud("HudSpacing")=="2","Roomy spacing not saved");
+        Back();
+        Click(324,30);Click(659,496);Back(true);
+        Check(Hud("HudSpacing")=="0","Esc lost compact spacing");
+        Click(324,30);Click(741,496);Back();
         Check(File.ReadAllText(Ini)==saved,"Switching spacing altered other preferences");
-        Console.WriteLine("Direct readout editing, quick appearance, clear search and spacing apply/cancel passed.");
+        Console.WriteLine("Direct readout editing, quick appearance, clear search and immediate spacing passed.");
     }
     private static void CheckSingleRow()
     {
         string saved=File.ReadAllText(Ini);
         OpenAppearance();
         Click(196,137);
+        string single=saved.Replace("HudSingleRow=0","HudSingleRow=1");
+        Check(File.ReadAllText(Ini)==single,"Single row changed unrelated settings");
         Click(59,502);
         byte[] normal=Snapshot(null);
         Send(0x0200,0,PointAt(65,179));Send(PaintProbe,0,0);
@@ -476,47 +522,223 @@ internal static class HoverUI
         Check(Counters()[3]==0&&Difference(normal,Snapshot(null))==0,"Magnifier left stale pixels");
         DragControl(90,179,141,263);
         Check(RegionDifference(normal,Snapshot(null),24,163,534,438)>100,"Single row did not move");
-        Click(685,660);
-        Check(File.ReadAllText(Ini)==saved,"Cancel wrote the single-row draft");
-        OpenAppearance();Click(196,137);Click(810,660);
-        string single=saved.Replace("HudSingleRow=0","HudSingleRow=1");
+        Check(int.Parse(Hud("HudX"))>0 && int.Parse(Hud("HudY"))>0,"Single row drag was not saved");
+        Back(true);
+        OpenAppearance();Click(139,502);Back(); // restore original top-right position
         Check(Hud("HudSingleRow")=="1"&&File.ReadAllText(Ini)==single,"Single row lost columns or settings");
         long size=Send(PaintProbe,10,0);
         Check(size!=0,"Cloaked single row outside the monitor or wrapped");
-        Click(324,30);Click(663,557);Click(810,660);
+        Click(324,30);Click(663,557);Back();
         Check(File.ReadAllText(Ini)==saved,"Choosing two columns did not restore grouped settings");
-        Click(324,30);Click(570,557);Click(810,660);
+        Click(324,30);Click(570,557);
         Check(File.ReadAllText(Ini)==single,"Metrics tab did not switch to single row");
-        OpenAppearance();Click(84,137);Click(810,660);
+        byte[] strip=Sweep("Strip.Order","hover-strip-order.png",312);
+        // The strip has two complete FPS cells here, followed by the
+        // remaining Low and the first two GPU metrics. Moving either FPS
+        // changes its width, but these points remain inside each cell.
+        DragPreview(427,268,514,268);
+        Check(File.ReadAllText(Ini)==single.Replace("Metrics=low1,fps,low01","Metrics=fps,low1,low01"),
+              "Horizontal strip drag failed to save the new FPS order");
+        DragPreview(514,268,427,268);
+        Check(File.ReadAllText(Ini)==single,"Strip drag round trip changed other preferences");
+        Click(850,158);
+        Check(RegionDifference(strip,Snapshot(null,312),364,240,865,297)>200,
+              "Strip right arrow did not advance the visible metrics");
+        Click(802,158);
+        Check(File.ReadAllText(Ini)==single && RegionDifference(strip,Snapshot(null,312),364,240,865,280)==0,
+              "Strip left arrow failed to restore the first fields or changed the saved order");
+        Back();
+        OpenAppearance();Click(84,137);Back();
         Check(File.ReadAllText(Ini)==saved,"Grouped layout failed to restore the last column count");
-        Console.WriteLine("Single row: magnifier, drag, cancel, apply, both tabs, restore and cloaked 18-metric HUD {0}x{1} passed.",size&65535,size>>16);
+        Console.WriteLine("Single row, magnifier, drag, both tabs, restore and cloaked 18-metric HUD {0}x{1} passed.",size&65535,size>>16);
     }
-    private static void CheckLanguages()
+    private static void CheckEnglish()
     {
-        byte[] home = Snapshot(null);
         string saved = File.ReadAllText(Ini);
-        Click(550,30);
-        Check(File.ReadAllText(Ini)==saved.Replace("Language=zh-CN","Language=en"),"Only language may change");
-        byte[] en = Sweep("Home.EN", "hover-en-home.png");
-        Check(RegionDifference(home,en,24,60,870,680)>300,"Overview was not translated");
+        byte[] home = Sweep("Home.EN", "hover-en-home.png");
         Click(324,30);
         Check(Send(PaintProbe,7,0)==1,"English cue banner missing");
         Sweep("Editor.EN","hover-en-editor.png",312);
         Search("VRAM temperature");
+        Check(File.ReadAllText(Ini)==saved,"English search changed settings");
         Click(75,236);
-        byte[] edited = Snapshot(null,312);
-        Click(550,30);
-        Check(Field(312)=="VRAM temperature" && Send(PaintProbe,7,0)==1,"Search or cue lost on Chinese switch");
-        Check(File.ReadAllText(Ini)==saved,"Language switch committed an overlay draft");
-        Click(550,30);
-        Check(Field(312)=="VRAM temperature"&&Difference(edited,Snapshot(null,312))==0,"Editor did not round trip");
+        Check(Field(312)=="VRAM temperature" && Send(PaintProbe,7,0)==1,"English search or cue changed");
+        string selected=File.ReadAllText(Ini);
+        Check(selected.Contains("gpu.memtemp") && selected.Contains("Enabled=1"),
+              "English hardware selection did not save");
         Click(356,91);
         Sweep("Appearance","hover-en-style.png");
-        Click(550,30);
-        Check(!SearchShown()&&File.ReadAllText(Ini)==saved,"Language switch opened a hidden search field or committed a draft");
-        Click(685,660);
-        Check(Difference(home,Snapshot(null))==0,"Chinese home did not return to its initial state");
-        Console.WriteLine("English overview, translated live search, draft, style and return to Chinese passed.");
+        Check(!SearchShown()&&File.ReadAllText(Ini)==selected,"Appearance lost the saved metric or showed search");
+        Click(842,94);
+        Check(File.ReadAllText(Ini)==selected.Replace("Enabled=1","Enabled=0"),"Hardware master did not save immediately");
+        Click(842,94);Click(221,91);
+        Check(File.ReadAllText(Ini)==selected,"Restoring hardware master changed another preference");
+        Click(155,200); // GPU
+        Click(70,660);
+        string cleared=File.ReadAllText(Ini);
+        Check(cleared.Contains("Order=\r\n") && cleared.Contains("Enabled=0") && cleared.Contains("Metrics=fps,low1,low01,avg"),
+              "Clear hardware did not clear only the hardware list");
+        Click(665,94); // reset layout
+        Check(File.ReadAllText(Ini).Contains("Order=gpu.usage,gpu.temp,gpu.power,gpu.memory,cpu.usage,ram.used"),
+              "Reset layout did not restore the default devices");
+        Back();
+        Check(Difference(home,Snapshot(null))==0,"English overview did not recover after restoring defaults");
+        Console.WriteLine("English overview, live search, hardware master, hardware-only clearing and reset passed.");
+    }
+    private static void CheckKeepVisible()
+    {
+        string saved=File.ReadAllText(Ini);
+        Check(Hud("HudKeepVisible")=="0","Existing configurations must keep foreground-only behavior");
+        string pinned=saved.Replace("HudKeepVisible=0","HudKeepVisible=1");
+        Click(324,30);
+        byte[] regular=Snapshot(null,312);
+        Click(530,94);
+        Check(RegionDifference(regular,Snapshot(null,312),443,72,609,115)>20,"Metrics switch did not change");
+        Check(File.ReadAllText(Ini)==pinned,"Metrics switch did not persist immediately");
+        Click(356,91);
+        Check(!SearchShown() && File.ReadAllText(Ini)==pinned,"Switching tabs lost keep-visible preference");
+        byte[] selected=Snapshot(null);
+        Back(true);
+        OpenAppearance();
+        Check(RegionDifference(selected,Snapshot(null),443,72,609,115)==0,"Keep-visible switch changed after Esc");
+        Click(530,94);
+        Check(File.ReadAllText(Ini)==saved,"Appearance switch did not restore foreground-only mode");
+        Click(530,94);Back();
+        Check(File.ReadAllText(Ini)==pinned,"Appearance did not save only the keep-visible preference");
+        Click(765,30);
+        Check(Hud("HudVisible")=="0" && File.ReadAllText(Ini)==pinned.Replace("HudVisible=1","HudVisible=0"),
+              "HUD master switch overwrote background visibility or did not persist");
+        Click(765,30);
+        Check(File.ReadAllText(Ini)==pinned,"HUD master did not restore the visible preference");
+        Click(324,30);Click(530,94);Back();
+        Check(File.ReadAllText(Ini)==saved,"Metrics did not restore foreground-only mode");
+        Console.WriteLine("Keep-visible switch on both overlay tabs, Esc persistence and independent HUD master passed.");
+    }
+    private static void OpenSkins() { Click(839,30); }
+    private static void PickSkin(int x,int y,string expected)
+    {
+        Click(x,y);
+        Check(File.ReadAllText(Ini)==expected,"Skin did not persist on click at "+x+","+y);
+        Check(Counters()[3]==0,"Skin click left stale pixels");
+    }
+    private static void CloseSkins()
+    {
+        string saved=File.ReadAllText(Ini);
+        Click(844,86);
+        Check(File.ReadAllText(Ini)==saved,"Closing the skin picker changed preferences");
+    }
+    private static void CheckStandbyAndOled()
+    {
+        string saved=File.ReadAllText(Ini);
+        Check(Hud("HudOledShift")=="0","Old profiles must not opt into pixel shift");
+        const int idle=5000+(500<<16),normal=1000+(250<<16),active=1000+(100<<16);
+        Check(Send(PaintProbe,20,0)==idle,"Home standby schedule");
+        Check(Send(PaintProbe,20,1)==active&&Send(PaintProbe,20,2)==active,"Capture and probe must not inherit standby timing");
+        Click(445,30);
+        Check(Send(PaintProbe,20,0)==normal,"Capture settings should use the saved hardware interval");
+        Click(693,667);
+        Check(Send(PaintProbe,20,0)==idle,"Cancel must restore home standby timing");
+        OpenAppearance();
+        Check(Send(PaintProbe,20,0)==normal,"Appearance editor inherited standby timing");
+        byte[] old=Snapshot(null);
+        Click(176,659);
+        Check(RegionDifference(old,Snapshot(null),24,640,206,680)>50,"OLED switch did not change");
+        string shifted=saved.Replace("HudOledShift=0","HudOledShift=1");
+        Check(File.ReadAllText(Ini)==shifted,"OLED switch did not save immediately");
+        Back(true);
+        Check(File.ReadAllText(Ini)==shifted&&Send(PaintProbe,20,0)==idle,"Saving OLED changed other preferences or cadence");
+        Check(Send(PaintProbe,15,0)==1,"Physical pixel movement, return to anchor or main-window isolation failed");
+        Check(File.ReadAllText(Ini)==shifted,"Movement must not write the INI");
+        OpenAppearance();Click(85,662);Back();
+        Check(File.ReadAllText(Ini)==saved,"Turning off pixel shift must keep all saved settings");
+        Console.WriteLine("Standby cadence, OLED opt-in, 24 one-pixel steps, fixed main window, no redraws and exact anchor restoration passed.");
+    }
+    private static void CheckSkins()
+    {
+        string saved=File.ReadAllText(Ini);
+        Check(saved.Contains("WindowSkin=0") && Hud("HudSkin")=="0","Classic skins must be the default");
+        string windowOnly=saved.Replace("WindowSkin=0","WindowSkin=1");
+        string overlayOnly=saved.Replace("HudSkin=0","HudSkin=1");
+        string both=windowOnly.Replace("HudSkin=0","HudSkin=1");
+        string midnight=saved.Replace("WindowSkin=0","WindowSkin=2").Replace("HudSkin=0","HudSkin=2");
+        string terracotta=saved.Replace("WindowSkin=0","WindowSkin=3").Replace("HudSkin=0","HudSkin=3");
+        byte[] home=Snapshot(null);
+
+        OpenSkins();
+        byte[] picker=Snapshot("skins-classic.png");
+        Check(RegionDifference(home,picker,520,70,860,393)>2000,"Skin picker did not open in the corner");
+        Click(800,123);PickSkin(775,182,overlayOnly);
+        byte[] hud=Snapshot(null);
+        Check(Counters()[3]==0 && RegionDifference(picker,hud,520,302,864,348)>40 &&
+              RegionDifference(picker,hud,24,138,410,460)==0,"HUD-only preview affected the dashboard or missed its sample");
+        Click(688,123);PickSkin(775,182,both);
+        Check(RegionDifference(hud,Snapshot(null),24,138,410,460)>100 &&
+              Counters()[3]==0,"Window skin failed to update with the picker open");
+        Escape();
+        byte[] glass=Snapshot(null);
+        Check(Counters()[3]==0 && Difference(home,glass)>1000 && File.ReadAllText(Ini)==both,"Escape reverted the skin");
+        OpenSkins();PickSkin(600,182,saved);CloseSkins();
+        Check(Difference(home,Snapshot(null))==0,"Close icon lost restored Classic skin");
+        OpenSkins();PickSkin(775,182,both);Click(324,30);
+        Check(!SearchShown() && Difference(glass,Snapshot(null))==0 && File.ReadAllText(Ini)==both,
+              "Outside click activated a covered control or reverted a saved skin");
+
+        OpenSkins();Click(688,123);PickSkin(600,182,overlayOnly);CloseSkins();
+        Check(File.ReadAllText(Ini)==overlayOnly && RegionDifference(home,Snapshot(null),24,138,876,460)==0,
+              "HUD-only skin altered the dashboard");
+        Click(324,30);
+        Search("VRAM temperature");
+        Click(530,94); // keep the current metric search and a saved overlay change while choosing a skin
+        OpenSkins();PickSkin(775,182,both.Replace("HudKeepVisible=0","HudKeepVisible=1"));
+        Check(!SearchShown(),"Skin click dismissed the picker");
+        CloseSkins();
+        Check(SearchShown() && Field(312)=="VRAM temperature","Skin change lost the active search");
+        Click(530,94);Back(true);
+        Check(File.ReadAllText(Ini)==both,"Leaving Metrics reverted the skin");
+        byte[] enabled=Sweep("Glass.Home","glass-home.png");
+        Check(RegionDifference(home,enabled,24,138,876,460)>100 &&
+              RegionDifference(home,enabled,24,517,876,682)>100,"Glass missing on a dashboard panel");
+        Click(324,30);
+        Sweep("Glass.Metrics","glass-metrics.png",312);
+        Click(356,91);Click(196,137);Back();
+        Check(Hud("HudSingleRow")=="1" && Hud("HudSkin")=="1" && Send(PaintProbe,10,0)!=0,
+              "Glass HUD did not fit the monitor or lost click-through");
+        OpenAppearance();Click(84,137);Back();
+        Check(File.ReadAllText(Ini)==both,"Layout change altered a skin");
+
+        OpenAppearance();
+        OpenSkins();
+        Sweep("Skins","skins-glass.png");
+        Click(800,123);PickSkin(600,182,windowOnly);CloseSkins();
+        Check(!SearchShown() && File.ReadAllText(Ini)==windowOnly,"Lost the window-only skin");
+        Sweep("Appearance","glass-appearance.png");
+        Back();
+        Click(445,30);
+        Sweep("Glass.Capture","glass-capture.png",310,311);
+        Click(355,473); // 250 ms is a draft change, independent of the skin
+        OpenSkins();PickSkin(600,258,midnight);CloseSkins();
+        Check(Field(310)=="250" && File.ReadAllText(Ini)==midnight,"Midnight lost the refresh draft or changed other settings");
+        Sweep("Midnight.Capture","midnight-capture.png",310,311);
+        Click(693,667);
+        byte[] night=Sweep("Midnight.Home","midnight-home.png");
+        Check(RegionDifference(home,night,24,138,876,460)>1000 && RegionDifference(home,night,24,517,876,682)>1000,
+              "Midnight dashboard not themed");
+        OpenSkins();Click(800,123);PickSkin(775,258,midnight.Replace("HudSkin=2","HudSkin=3"));CloseSkins();
+        Check(File.ReadAllText(Ini)==midnight.Replace("HudSkin=2","HudSkin=3") && Difference(night,Snapshot(null))==0,
+              "Terracotta HUD changed Midnight window");
+        OpenSkins();Click(688,123);PickSkin(775,258,terracotta);CloseSkins();
+        Check(File.ReadAllText(Ini)==terracotta,"Terracotta window changed the HUD or another setting");
+        byte[] warm=Sweep("Terracotta.Home","terracotta-home.png");
+        Check(RegionDifference(home,warm,24,138,876,460)>1000 && RegionDifference(home,warm,24,517,876,682)>1000,
+              "Terracotta dashboard not themed");
+        Click(445,30);Click(355,473);
+        OpenSkins();PickSkin(600,160,saved);CloseSkins();
+        Check(Field(310)=="250" && File.ReadAllText(Ini)==saved,
+              "Classic preset lost the refresh draft or wrote settings outside its scope");
+        Click(693,667);
+        Check(File.ReadAllText(Ini)==saved && Difference(home,Snapshot(null))==0,
+              "Skin round trip did not restore the original configuration and dashboard");
+        Console.WriteLine("Four instant skin presets, independent window and HUD, dismissal, mixed profiles and Capture draft isolation passed.");
     }
     private static void Test()
     {
@@ -529,17 +751,20 @@ internal static class HoverUI
             Send(PaintProbe, 0, 0);
             Check(Difference(home, Snapshot(null)) == 0, "WM_HOTKEY changed idle UI " + id);
         }
-        Click(843, 30);
-        Check(Difference(home, Snapshot(null)) > 10, "Overlay switch did not toggle");
-        Click(843, 30);
-        Check(Difference(home, Snapshot(null)) == 0, "Overlay switch did not recover");
+        Click(765, 30);
+        Check(Hud("HudVisible")=="0" && Difference(home, Snapshot(null)) > 10, "Overlay switch did not toggle and persist");
+        Click(765, 30);
+        Check(Hud("HudVisible")=="1" && Difference(home, Snapshot(null)) == 0, "Overlay switch did not recover");
         CheckEditor();
-        Check(Difference(home, Snapshot(null)) == 0, "Settings cancel did not return to home");
+        Check(Difference(home, Snapshot(null)) == 0, "Restoring settings and leaving the editor changed home");
         Click(445, 30);
         Page();
         Click(355, 473); Click(574, 569);
         Check(Field(310) == "250" && Field(311) == "3000", "Refresh presets failed");
         Sweep("Refresh", null, 310, 311);
+        string onDisk=File.ReadAllText(Ini);
+        Click(804,141);
+        Check(Send(PaintProbe,22,0)==1 && File.ReadAllText(Ini)==onDisk,"Capture help did not open or saved the draft");
         Check(Field(310) == "250" && Field(311) == "3000", "Hover changed edit values");
         Click(693, 667);
         Page();
@@ -553,12 +778,19 @@ internal static class HoverUI
         Check(AutoMarkDifference(enabled, home) > 20 && AutoMarkDifference(disabled, home) == 0,
               "Auto-detection checkbox");
         Console.WriteLine("Idle WM_HOTKEY 1/2/3 unchanged. Overlay, tabs, presets, cancel and auto toggles passed.");
-        CheckApply();
+        CheckImmediateMetrics();
         CheckDeviceGroups();
         CheckShortcuts();
         CheckAppearance();
         CheckSingleRow();
-        CheckLanguages();
+        string grouped=File.ReadAllText(Ini);
+        Check(Send(PaintProbe,23,0)==1 && File.ReadAllText(Ini)==grouped,
+              "Active HUD did not switch layouts while the editor remained open");
+        Console.WriteLine("Capture help dispatch and live grouped / strip / grouped switching passed.");
+        CheckKeepVisible();
+        CheckSkins();
+        CheckStandbyAndOled();
+        Check(Send(PaintProbe,14,0)==1,"Foreground, other app, pin switch and HUD visibility did not stay in sync");
         // Check persistence before the HUD fixture substitutes its own
         // in-memory selection for the geometry and chart tests below.
         string before=File.ReadAllText(Ini);
@@ -607,8 +839,6 @@ internal static class HoverUI
         Thread.Sleep(260);
         Check(Send(PaintProbe,13,0)==-1 && Counters()[3]==0,"Export transition did not settle");
         Check(Send(PaintProbe,8,0)==1,"Game exit did not schedule automatic export");
-        Click(550,30);
-        Check(File.ReadAllText(Ini).Contains("Language=en"),"Language switch while two captures are pending");
         Check(Send(PaintProbe,9,0)==1,"Failed to request save and close");
         Check(bench.WaitForExit(4500),"Save before closing timed out");
         var folder=Path.Combine(Build,"reports");
@@ -630,6 +860,23 @@ internal static class HoverUI
         }
         Console.WriteLine("Auto CSV switch, animation, disabled stop, manual export, process exit and silent close passed.");
     }
+    private static void Run(string exe, string args, Action test)
+    {
+        panel = IntPtr.Zero;
+        using (bench = Process.Start(new ProcessStartInfo(exe, args) {
+            WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true
+        }))
+        {
+            try { bench.WaitForInputIdle(4000); Discover(); test(); }
+            finally
+            {
+                if (Owns(panel) && ClassName(panel) == "FrameLiteNative")
+                    PostMessageW(panel, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                Check(bench.WaitForExit(4500), "Benchmark exit timeout");
+            }
+            Check(bench.ExitCode == 0, "Benchmark exited with code " + bench.ExitCode);
+        }
+    }
     public static int Main()
     {
         try
@@ -642,23 +889,14 @@ internal static class HoverUI
             try
             {
                 // Simulate an older configuration that interleaves three devices.
-                File.WriteAllText(Ini, "[Hardware]\r\nEnabled=0\r\nColumns=3\r\n" +
+                string original="[Hardware]\r\nEnabled=0\r\nColumns=3\r\n" +
                     "Order=gpu.usage,cpu.usage,gpu.temp,ram.used,gpu.power,gpu.memory\r\n" +
                     "[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01,avg\r\n" +
-                    "[Interface]\r\nLanguage=zh-CN\r\n", Encoding.ASCII);
-                using (bench = Process.Start(new ProcessStartInfo(exe, "--refresh-test") {
-                    WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true
-                }))
-                {
-                    try { bench.WaitForInputIdle(4000); Discover(); Test(); }
-                    finally
-                    {
-                        if (Owns(panel) && ClassName(panel) == "FrameLiteNative")
-                            PostMessageW(panel, 0x0010, IntPtr.Zero, IntPtr.Zero);
-                        Check(bench.WaitForExit(4500), "Benchmark exit timeout");
-                    }
-                    Check(bench.ExitCode == 0, "Benchmark exited with code " + bench.ExitCode);
-                }
+                    "[Interface]\r\nLanguage=zh-CN\r\n";
+                File.WriteAllText(Ini,original,Encoding.ASCII);
+                Run(exe, "--refresh-test-en", CheckEnglish);
+                File.WriteAllText(Ini,original,Encoding.ASCII);
+                Run(exe, "--refresh-test-zh", Test);
             }
             finally { if (prior == null) File.Delete(Ini); else File.WriteAllBytes(Ini, prior); }
             return 0;

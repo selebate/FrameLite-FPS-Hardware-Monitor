@@ -1,4 +1,5 @@
 #include "sensors.h"
+#include "pixel_shift.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -8,6 +9,24 @@ static void check(bool ok,const char* message){
     if(!ok){std::fprintf(stderr,"HUD style failed: %s\n",message);std::exit(1);}
 }
 static bool at(POINT p,int left,int top){return p.x==left&&p.y==top;}
+
+static void glassSettings(const std::string& legacy){
+    auto p=SensorPrefs::decode(legacy);
+    const auto normal=p.style;
+    check(normal.skin==Skin::Classic,"legacy HUD uses original material");
+    p.style.skin=Skin::Glass;
+    check(p.style!=normal,"glass participates in style changes");
+    const auto saved=p.encode();
+    const auto restored=SensorPrefs::decode(saved);
+    check(restored.style==p.style&&restored.encode()==saved&&
+          saved.find("HudSkin=1\r\n",saved.find("[HUD]"))!=saved.npos,"HUD glass round trip");
+    for(auto bad:{"2","-1","01","1.0","true","1 ","","1234"}){
+        std::string row=std::string("HudGlass=")+bad;
+        check(!p.style.decodeLine(row)&&p.style.skin==Skin::Glass&&
+              SensorPrefs::decode(legacy+row+"\r\n").style.skin==Skin::Classic,"invalid HUD glass preference");
+    }
+    check(p.style.decodeLine("HudGlass=0\r")&&p.style==normal,"restore original material");
+}
 
 static void singleRowSettings(const std::string& legacy){
     const auto original=SensorPrefs::decode(legacy);
@@ -64,11 +83,65 @@ static void singleRowPlacement(){
     check(p.fitDpi(144,1920,1080)==p.style.fontDpi(144),"short strips retain their requested font");
 }
 
+static void pixelShiftTests(){
+    const std::string legacy="[HUD]\nHudX=500\nHudY=0\nHudSize=14\nHudInset=2\nHudSingleRow=1\n";
+    auto p=SensorPrefs::decode(legacy);
+    const auto original=p.encode();
+    check(!p.oledShift,"OLED shift is opt-in");
+    for(const auto* bad:{"-1","2","","01","1 ","true"})
+        check(!SensorPrefs::decode(legacy+"HudOledShift="+bad+"\n").oledShift,"malformed OLED flag");
+    p.oledShift=true;
+    auto loaded=SensorPrefs::decode(p.encode());
+    check(loaded.oledShift&&loaded.encode()==p.encode(),"OLED toggle persisted");
+    loaded.oledShift=false;
+    check(loaded.encode()==original,"OLED toggle preserves the entire profile");
+    constexpr auto interval=PixelShift::interval;
+    static_assert(interval==120000);
+    PixelShift clock;
+    check(!clock.advance(0,true,true)&&!clock.advance(10000,true,false),"pause after ten seconds");
+    check(!clock.advance(600000,true,false)&&!clock.advance(900000,true,true),"hidden time ignored");
+    check(!clock.advance(1009999,true,true)&&clock.advance(1010000,true,true)&&at(clock.offset(),1,0),
+          "resuming uses remaining visible time");
+    check(clock.advance(8000000,true,true)&&at(clock.offset(),2,0)&&!clock.advance(8000001,true,true),
+          "late tick takes one step only");
+    check(clock.advance(8000002,false,true)&&at(clock.offset(),0,0),"disable clears offset");
+    RECT screen{-3840,-137,0,2023};
+    for(int dpi:{96,144,240})for(int x:{0,500,1000})for(int y:{0,500,1000}){
+        auto style=p.style;style.x=x;style.y=y;
+        int pad=MulDiv(style.inset,dpi,96);
+        for(int spare:{0,1,2,3,4,1600}){
+            SIZE extent{3840-2*pad-spare,2160-2*pad-spare};
+            auto base=style.place(screen,extent.cx,extent.cy,dpi),last=base;
+            PixelShift walk;
+            bool visited[5][5]{};
+            check(!walk.advance(1,true,true),"initial position unchanged");
+            for(unsigned n=1;n<=PixelShift::steps;++n){
+                check(walk.advance(1+interval*n,true,true),"clocked single step");
+                auto pt=walk.position(base,screen,extent,pad);
+                auto dx=pt.x-base.x,dy=pt.y-base.y;
+                check(std::abs(dx)<=2&&std::abs(dy)<=2&&std::abs(pt.x-last.x)+std::abs(pt.y-last.y)<=1,
+                      "never jumps more than one physical pixel or drifts");
+                check(pt.x>=screen.left+pad&&pt.y>=screen.top+pad&&pt.x+extent.cx<=screen.right-pad&&
+                      pt.y+extent.cy<=screen.bottom-pad,"all anchors and near-full-screen overlays preserve insets");
+                if(spare>=4&&x==500&&y==500){
+                    check(!visited[2+dx][2+dy],"distinct positions in an unobstructed cycle");
+                    visited[2+dx][2+dy]=true;
+                }
+                last=pt;
+            }
+            check(at(last,base.x,base.y),"exact cycle return");
+        }
+    }
+    std::puts("OLED shift passed: 24-step loop, pause, resume, no catch-up burst, saved anchors and screen edges.");
+}
+
 int main(){
+    pixelShiftTests();
     const HudStyle defaults;
     const std::string legacy="[Hardware]\r\nEnabled=1\r\nOrder=gpu.temp,cpu.clock\r\n"
                              "[Frames]\r\nMetrics=low1,fps\r\n";
     singleRowSettings(legacy);
+    glassSettings(legacy);
     singleRowPlacement();
     auto prefs=SensorPrefs::decode(legacy+"ShowNote=0\r\n");
     auto withNote=SensorPrefs::decode(legacy+"ShowNote=1\r\n[Capture]\r\nMode=3\r\n");

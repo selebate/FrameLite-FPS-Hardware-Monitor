@@ -4,13 +4,17 @@
 
 在游戏内查看 FPS、1% Low、0.1% Low、帧时间和硬件读数。FrameLite 使用原生 C++，支持 Windows x64、前台游戏自动识别、可点穿的浮窗和逐帧 CSV 导出。
 
-**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-windows-x64.zip)** · [v0.1.0-preview.3 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-source.zip)
+**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-windows-x64.zip)** · [v0.1.0-preview.4 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.4) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-source.zip)
 
-**本版新增**　将 FPS、两项 Low 和硬件读数排成一行，或按设备分组显示。想保存跑分记录，可在监控结束前打开「结束时导出」。开关默认关闭，[查看保存方式](docs/USAGE.md#保存记录)。
+**游戏先开也能识别。** 启动时，FrameLite 会检查已经打开的游戏窗口。若后台只有一个符合条件的游戏进程，确认它持续出帧后就会开始监控。切回游戏会立即触发检查。[了解识别条件](docs/USAGE.md#开始和停止)
+
+- **自定义浮窗**。按设备分组显示，或在[横向单行预览](docs/images/single-order.png)中拖动排序。皮肤和浮窗设置会自动保存。可选[切屏保留浮窗](docs/USAGE.md#切屏保留浮窗)和 [OLED 像素微移](docs/USAGE.md#oled-像素微移)。
+- **调整界面**。[窗口布局](docs/USAGE.md#语言与窗口布局)随尺寸变化，界面跟随 Windows 显示语言。主窗口和浮窗可以分别选用[经典、液态玻璃、深海或暖陶](docs/USAGE.md#皮肤选择)。
+- **保存测试记录**。监控结束前打开「结束时导出」，即可[自动保存逐帧 CSV 和本次监控信息](docs/USAGE.md#保存记录)。默认关闭。
 
 ![横向单行浮窗，帧率与 GPU、CPU、RAM 的模拟读数](docs/images/single-row.png)
 
-完整解压运行包，双击 `FrameLite.exe`。窗口顶部可随时切换简体中文和英语。升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
+升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
 
 **只看帧率时，无需安装 MSI Afterburner、RTSS 或 PawnIO。** 内置 [PresentMon](https://github.com/GameTechDev/PresentMon) 通过 Windows ETW 读取帧提交事件。部分电脑需要管理员权限才能开始采集。
 
@@ -22,9 +26,8 @@
 
 1. 把运行包完整解压到当前用户可写的文件夹，保留 `vendor` 目录。
 2. 双击 `FrameLite.exe`。若当前没有管理员权限，程序会向 [Windows 请求一次管理员授权](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew#runas)。**确认**后按原配置启用完整采集。**取消或授权失败**时继续以普通权限运行，概览和浮窗只显示已勾选且能读到的数据，勾选和排序保持不变。
-3. 首次启动按 Windows 显示语言选择界面。中文系统使用简体中文，其余使用英语。点顶部的 **English** 或 **简体中文** 即时切换，游戏内浮窗同步更新。程序会记住选择，切换不打断采集。
-4. 保留「自动识别」和「游戏内显示」，进入游戏。建议先试无边框窗口。未识别时点「手动选择游戏」，选择真正渲染画面的进程。
-5. 首次运行默认关闭硬件监控。需要时到「悬浮窗 → 显示项目」用中文或英文搜索并勾选传感器，再点「应用更改」。
+3. 确认「自动识别」和「浮窗显示」已开启，启动游戏或切回已打开的游戏。建议先试无边框窗口。未识别时点「手动选择游戏」，选择真正渲染画面的进程。
+4. 首次运行默认关闭硬件监控。需要时到「悬浮窗」用中文或英文搜索并勾选传感器，确认「硬件监控」已开启。
 
 普通权限下，如已有 [ETW 采集权限](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew)或可用的 RTSS，仍可查看帧率。可用 `FrameLite.exe --no-elevate` 跳过本次授权请求，或停止监控后在「采集设置 → 采集权限」重试。[启动参数与权限说明](docs/USAGE.md#启动与权限)
 
@@ -32,9 +35,11 @@
 
 ![监控概览，示例已打开「结束时导出」。帧率和硬件读数均为模拟数据](docs/images/overview.png)
 
+- **调整窗口**。拖动边框或四角改变大小。窗口较宽时，硬件读数移到概览右侧，采集设置并排显示。窗口较窄时，悬浮窗的指标、排序、位置和配色分开编辑。[深海 · 宽窗口](docs/images/midnight-home.png) · [暖陶 · 窄窗口](docs/images/terracotta-home.png)
 - **看瞬时卡顿**。FPS、1% Low 和 0.1% Low 从第一个有效帧间隔开始显示。曲线保留近 12 秒的峰值，鼠标指向某一时刻即可查看耗时。
-- **改显示内容**。点击概览中的数字即可编辑对应项目。默认按设备分组，每行可排 2、3、4 项。想让浮窗只占一行，选择「悬浮窗 → 外观与位置 → 横向单行 → 应用更改」。[查看悬停放大示例](docs/images/single-detail.png)
-- **调浮窗外观**。在预览区拖动定位，或使用九宫格。字号、配色、背景透明度和读数间距独立可调。背景完全透明时文字依然可见。
+- **改显示内容**。点击概览中的数字即可编辑对应项目。默认按设备分组，每行可排 2、3、4 项。在「显示项目」选「横向单行」，就能在同一条预览中横向拖动读数来排序。窄窗口下打开「排序」。
+- **调浮窗外观**。在「外观与位置」拖动浮窗预览来定位，松开鼠标时保存。窄窗口下打开「位置」。按 Esc 返回概览会保留修改。[查看悬停放大示例](docs/images/single-detail.png)
+- **改采集参数**。在「采集设置」调整来源、记录时长和刷新间隔后，点「应用更改」保存，或点「取消」放弃。点「帧率与记录」旁的「数据源帮助」查看传感器说明。
 - **保存测试记录**。开启「结束时导出」，载入场景后点「清零」，测完点「停止监控」。程序会把最近 60、120 或 300 秒内的有效帧记录写到 `reports/`。要临时保存一次，选择「采集设置 → 立即导出」。
 
 只显示帧率
@@ -47,7 +52,7 @@
 
 ## 硬件兼容性
 
-帧率采集与硬件传感器分开工作。管理员权限无法补齐缺失的硬件或驱动。某项显示「—」或普通权限下被隐藏时，可在「悬浮窗 → 显示项目」查看来源或缺失原因。
+帧率采集与硬件传感器分开工作。管理员权限无法补齐缺失的硬件或驱动。某项显示「—」或普通权限下被隐藏时，可在「悬浮窗 → 显示项目」查看来源或缺失原因。窄窗口下打开「指标」即可。
 
 | 项目 | 数据来源与限制 |
 |---|---|
@@ -75,7 +80,7 @@
 
 ## 常见问题
 
-**浮窗没有出现。** 确认游戏位于前台、已开启「游戏内显示」、至少勾选了一项可见指标。先看概览里有没有帧率，再按[排查步骤](docs/USAGE.md#常见问题)区分采集和显示问题。独占全屏或游戏自身限制可能使浮窗不可见。
+**浮窗没有出现。** 确认游戏位于前台、已开启「浮窗显示」、至少勾选了一项可见指标。先看概览里有没有帧率，再按[排查步骤](docs/USAGE.md#常见问题)区分采集和显示问题。独占全屏或游戏自身限制可能使浮窗不可见。
 
 **开启帧生成后和别的工具读数不同。** 内置路径统计应用提交的帧间隔，不能保证包含 DLSS 等生成的所有显示帧。RTSS 的采样点也可能不同。
 
@@ -85,6 +90,6 @@
 
 ## 配置、隐私和许可
 
-设置保存在程序目录的 `FrameLite.ini`，导出的逐帧 CSV 和同名 JSON 位于 `reports/`。导出文件名和元数据中包含进程信息。程序在本地读取前台窗口和进程信息，没有内置遥测上传、自动更新或驱动安装功能。关闭程序后可备份或移走 INI 来恢复默认设置。
+设置保存在程序目录的 `FrameLite.ini`，导出的逐帧 CSV 和同名 JSON 位于 `reports/`。导出文件名和元数据中包含进程信息。程序在本地读取窗口和进程信息。自动识别开启时，启动阶段会检查一次可见游戏窗口，随后跟随前台窗口变化。程序没有内置遥测上传、自动更新或驱动安装功能。关闭程序后可备份或移走 INI 来恢复默认设置。
 
 FrameLite 原创代码采用 [MIT 许可证](LICENSE)，Copyright © 2026 selebate。[第三方组件](THIRD_PARTY_NOTICES.md)保留各自的许可证与版权声明。

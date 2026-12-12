@@ -1,24 +1,31 @@
-FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64
+FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64  |  v0.1.0-preview.4
 
-v0.1.0-preview.3  ·  简体中文  ·  English below
+简体中文  ·  English below
 
-首次启动时，Windows 显示语言为中文则使用简体中文，其余使用英语。
-点窗口顶部的 English 或简体中文可即时切换主窗口和浮窗语言，程序会保存选择并继续采集。
+主窗口和游戏浮窗每次启动时都会跟随当前用户的 Windows 显示语言。中文环境下显示简体中文，其他环境下显示英语。
 
 程序未签名，请先确认来源并核对运行包的 SHA-256，再启动或授权。
 
 1. 将整个 ZIP 解压到可写的本地文件夹，保留 vendor 目录。
 2. 双击 FrameLite.exe。已有管理员权限时直接启动，否则向 Windows 请求一次管理员授权。
 3. 确认后按原配置启用完整采集。取消或授权失败时仍可使用，概览和浮窗只显示已选且能读取的数据，原设置不变。
-4. 保留“自动识别”和“游戏内显示”，进入游戏。若未识别，点“手动选择游戏”，选择实际渲染画面的进程。
+4. 确认“自动识别”和顶部的“浮窗显示”已开启。游戏已在运行时，可直接打开 FrameLite。若游戏已暂停、最小化或有多个游戏打开，请切回目标游戏。仍未识别时，点“手动选择游戏”，选择实际渲染画面的进程。
 
 本次不想申请权限，可运行 FrameLite.exe --no-elevate。
 普通权限下如已有 ETW 权限或可用的 RTSS，仍可查看帧率。需要重试时，先停止监控、导出记录，再到“采集设置 → 采集权限”操作。
 
 只看帧率不需要另外安装驱动、Afterburner、RTSS 或 PawnIO。
-悬浮窗可点穿，请在“悬浮窗 → 外观与位置”中拖动预览来定位。
-要把所有读数排成一行，请选择“悬浮窗 → 外观与位置 → 横向单行 → 应用更改”。
-首次启动默认关闭硬件监控。在“悬浮窗 → 显示项目”中用中文或英文搜索指标，勾选、排序并应用即可查看硬件数据。
+可拖动边框或四角调整窗口大小，也可最大化。窗口较宽时，概览将硬件读数放在图表右侧，采集与刷新设置并排显示。
+首次运行默认关闭硬件监控。在“悬浮窗 → 显示项目”中用中文或英文搜索指标，勾选并排序。到“外观与位置”中拖动预览来定位浮窗。窗口较窄时，这两页分为“指标”“排序”“位置”“配色”四页。
+在“显示项目”选择“横向单行”后，可横向拖动预览中的读数来排序。用左右箭头或滚轮逐项查看较长的横栏。游戏浮窗可点穿。
+隐藏帧率读数时逐项取消勾选即可。选中硬件指标时可以点“清空硬件”移除全部硬件读数。只想暂停采样时，关闭“硬件监控”可保留勾选。
+在“悬浮窗”页开启“切屏保留浮窗”，切换到桌面或使用副屏时浮窗会留在游戏所在屏幕。此选项默认关闭。
+可选的“OLED 像素微移”只让游戏浮窗每 2 分钟移动 1 像素，主窗口不动。
+浮窗设置即时生效并自动保存。拖动时，松开鼠标保存最终结果。按 Esc 或点“返回概览”会保留修改。
+点击右上角“皮肤”，先选“全部”“主界面”或“游戏浮窗”，再选“经典”“液态玻璃”“深海”或“暖陶”。点卡片即切换并保存，面板保持打开。点 ×、按 Esc 或点面板外部关闭后，皮肤选择仍会保留。
+更改“采集设置”中的来源、记录时长或刷新间隔后，点“应用更改”保存，或点“取消”放弃。点“帧率与记录”旁的“数据源帮助”查看硬件读数来源。
+
+首页待机时，硬件预览常规间隔至少为 5 秒。游戏探测和监控时恢复设定间隔。
 没有帧率时，仍可查看可用硬件读数。可用项目取决于硬件、驱动和权限。
 两项 Low 使用最近 1 秒的帧间隔。在这一秒内不足 200 个间隔时，两项往往相同。
 内置路径统计应用提交帧，不保证包括帧生成产生的全部显示帧。
@@ -32,16 +39,26 @@ reports 文件夹中会保存逐帧 CSV 和同名 JSON，包含游戏进程、�
 
 English · Quick start
 
-FrameLite starts in Simplified Chinese if Windows uses a Chinese display language. All other systems start in English.
-Click English or 简体中文 at the top of the window to switch the app and HUD. FrameLite remembers your choice and keeps recording.
+At each launch, FrameLite checks your Windows display language. The window and HUD use Simplified Chinese for all Chinese variants and English otherwise.
 
 The executable is unsigned. Verify the package source and matching SHA-256 checksum before running it or granting administrator access.
 
 1. Extract the entire ZIP to a writable local folder. Keep the vendor folder beside FrameLite.exe.
 2. Open FrameLite.exe. If Windows asks for administrator access, approve it to enable all selected metrics or cancel to see only available readings. To skip the prompt, run FrameLite.exe --no-elevate.
-3. Leave Auto and In-game HUD on. Start your game in borderless windowed mode. If detection fails, choose Select game and pick the rendering process.
-4. Hardware monitoring is off by default. Open Overlay → Metrics, search in English or Chinese, select sensors and choose Apply. To move the click-through HUD, drag it inside Overlay → Appearance.
-5. Choose Overlay → Appearance → Single row → Apply to display all readings on one line.
+3. Check that Auto and Show HUD are on. You can launch FrameLite after the game. If a game is paused or minimized, or several games are open, switch back to the one you want. If detection fails, use Select game to choose its rendering process.
+4. Hardware monitoring is off by default. Open Overlay → Metrics, search in English or Chinese, select sensors and check that Hardware is on.
+
+Drag an edge or corner to resize the main window, or maximize it. Wide windows show hardware readings beside the chart and place the two Capture panels side by side.
+Use Overlay → Metrics to rearrange readings and Overlay → Appearance to drag the click-through HUD in the preview. In narrow windows these two tabs split into Metrics, Order, Position and Colors.
+Select Single row in Metrics and drag readings horizontally to reorder them. Use the left and right arrows or mouse wheel to move along the strip one metric at a time.
+Uncheck frame metrics individually to hide them. With a hardware metric selected, Clear sensors removes all hardware readings. Turn off Hardware to pause polling and keep the selection.
+Turn on Keep HUD visible to keep readings on the game's display when you switch apps. This setting is off by default.
+Optional OLED pixel shift moves only the HUD, one physical pixel every two minutes.
+Overlay settings take effect immediately and save automatically. When dragging, release the mouse to save the result. Press Esc or select Overview to leave the editor and keep your changes.
+Open Skins in the top right. Choose Both, Window or Overlay, then select Classic, Liquid Glass, Midnight or Terracotta. Selecting a card switches and saves the skin immediately. The picker stays open. Click ×, press Esc or click outside to close it and keep your choices.
+On the Capture page, use Apply to save changes to the frame source, recording window or refresh rates, or Cancel to discard them. Select Sources beside Frame rate and recording for sensor details.
+
+The regular hardware preview interval is at least five seconds while Overview is idle. Probing or monitoring a game restores the configured interval.
 
 The built-in FPS collector uses Windows ETW. Some systems require administrator access. You can also use an existing RTSS session. Without a frame source, you can still view available hardware readings.
 Both lows use the last second of frame intervals. Below 200 intervals they use the same slowest frame. Application submissions may omit generated frames.

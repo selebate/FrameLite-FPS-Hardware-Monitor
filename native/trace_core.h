@@ -20,18 +20,30 @@ struct TraceIdentity {
           guid{0x817a4003,0xd2c7,0x4681,{0x85,0xda,0xb3,0x45,0,0,0,0}} {
         for(int i=0;i<4;++i)guid.Data4[4+i]=BYTE(desktop>>(8*i));
     }
+    struct Properties {
+        EVENT_TRACE_PROPERTIES value{};
+        wchar_t logger[1025]{},file[1025]{};
+        Properties(){
+            value.Wnode.BufferSize=sizeof(Properties);
+            value.LoggerNameOffset=offsetof(Properties,logger);
+            value.LogFileNameOffset=offsetof(Properties,file);
+        }
+    };
+    template<class Control>
+    static void flush(const PMTraceSession& session,const GUID& guid,Control control){
+        // Only StartTrace's controller handle can request early delivery.
+        // Never address a session by name, or pass the consumer's trace handle.
+        if(!session.mIsRealtimeSession||!session.mSessionHandle)return;
+        Properties props;
+        props.value.Wnode.Guid=guid;
+        control(session.mSessionHandle,nullptr,&props.value,EVENT_TRACE_CONTROL_FLUSH);
+    }
     template<class Start,class Control>
     ULONG open(Start start,Control control)const{
         ULONG rc=start();
         if(rc!=ERROR_ALREADY_EXISTS)return rc;
-        struct Properties {
-            EVENT_TRACE_PROPERTIES value;
-            wchar_t logger[1025],file[1025];
-        } props{};
+        Properties props;
         auto& p=props.value;
-        p.Wnode.BufferSize=sizeof(props);
-        p.LoggerNameOffset=offsetof(Properties,logger);
-        p.LogFileNameOffset=offsetof(Properties,file);
         rc=control(&p,EVENT_TRACE_CONTROL_QUERY);
         if(rc==ERROR_WMI_INSTANCE_NOT_FOUND)return start();
         if(rc)return rc;
@@ -43,6 +55,7 @@ struct TraceIdentity {
 };
 class TraceCore {
     HANDLE liveLock_=nullptr;
+    GUID liveGuid_{};
     DWORD pid_=0;
     PMTraceConsumer consumer_{2048};
     PMTraceSession session_{};
@@ -80,6 +93,7 @@ public:
                 [&](EVENT_TRACE_PROPERTIES* props,ULONG code){
                     return ControlTraceW(0,id.name.c_str(),props,code);
                 });
+            if(rc==ERROR_SUCCESS)liveGuid_=id.guid;
         }
         if(rc!=ERROR_SUCCESS){stop();return rc;}
         opened_=true;
@@ -90,6 +104,10 @@ public:
     uint64_t frequency() const { return static_cast<uint64_t>(session_.mTimestampFrequency.QuadPart); }
     void include(DWORD pid){ consumer_.AddTrackedProcessForFiltering(pid); }
     void exclude(DWORD pid){ consumer_.RemoveTrackedProcessForFiltering(pid); }
+    void flushFirstBatch(){
+        // Best effort only. A failed flush leaves normal ETW delivery intact.
+        if(opened_&&liveLock_)TraceIdentity::flush(session_,liveGuid_,ControlTraceW);
+    }
     ULONG process(){
         // Use a local copy. The control thread closes its session handle to wake us.
         TRACEHANDLE handle=handle_;

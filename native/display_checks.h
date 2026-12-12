@@ -8,7 +8,7 @@ inline bool saveTestView(const wchar_t* name,View& view,const Model& m,bool hud)
     DWORD n=GetModuleFileNameW(nullptr,path,_countof(path));
     if(!n||n>=_countof(path))return false;
     Text file(path,n);file.resize(file.find_last_of(L'\\')+1);file+=name;
-    int w=view.s(hud?m.prefs.hudWidth():W),h=view.s(hud?m.prefs.hudHeight():m.pageHeight());
+    int w=view.s(hud?m.prefs.hudWidth():m.page.w),h=view.s(hud?m.prefs.hudHeight():m.pageHeight());
     if(w<=0||h<=0||w>4096||h>4096)return false;
     HDC mem=CreateCompatibleDC(nullptr);
     if(!mem)return false;

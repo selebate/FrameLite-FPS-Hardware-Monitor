@@ -167,10 +167,18 @@ int main() {
         last = next;
     }
     check(elapsed(fast,last) >= 900 && elapsed(fast,last) < 1400, "250 ms schedule");
+    // A standby backoff is reversible on the same worker and sensor mask.
+    const RefreshPrefs prefs{0,250};
+    worker.start(used,prefs.hardwarePeriod(true),nullptr);
+    quiet(worker,450);
+    const auto resume=Clock::now();
+    worker.start(used,prefs.hardwarePeriod(false),nullptr);
+    auto resumed=sample(worker,RamUsed);
+    check(elapsed(resume,resumed)<500,"capture wakes a sleeping standby sampler");
     worker.start(used, 800, nullptr);
     quiet(worker, 430);
     Time slow = sample(worker, RamUsed);
-    check(elapsed(last, slow) >= 700 && elapsed(last, slow) < 1300, "slower period on same thread");
+    check(elapsed(resumed, slow) >= 700 && elapsed(resumed, slow) < 1300, "slower period on same thread");
     worker.start(used, 0, nullptr);
     Time minimum = sample(worker, RamUsed);
     check(elapsed(slow, minimum) >= 175, "clamped interval");
@@ -188,7 +196,8 @@ int main() {
     sample(worker, RamUsed);
     worker.start(0, 500, nullptr);
     quiet(worker, 80);
+    std::printf("Standby to capture switched in %lld ms.\n",elapsed(resume,resumed));
     std::printf("RAM only: 60000->250 ms = %lld ms, four periods = %lld ms, "
                 "250->800 ms = %lld ms, stop = %lld ms. All checks passed.\n",
-                elapsed(first,fast),elapsed(fast,last),elapsed(last,slow),stopMs);
+                elapsed(first,fast),elapsed(fast,last),elapsed(resumed,slow),stopMs);
 }

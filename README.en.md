@@ -4,13 +4,17 @@
 
 See live FPS, 1% Low, 0.1% Low, frame times and hardware readings while you play. FrameLite is a native C++ app for Windows x64. It detects the foreground game, draws a click-through overlay and exports frame times to CSV.
 
-**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-windows-x64.zip)** · [v0.1.0-preview.3 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.3/FrameLite-source.zip)
+**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-windows-x64.zip)** · [v0.1.0-preview.4 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.4) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-source.zip)
 
-**New in this preview** · Keep FPS, both lows and hardware readings on one line, or group them by device. To save a run automatically, turn on **Auto CSV** before the capture ends. It is off by default. [How saving works](docs/USAGE.en.md#saving-recordings)
+**You can start FrameLite after the game.** At launch, FrameLite checks for games that are already open. If one eligible game is in the background, monitoring starts once FrameLite confirms that it is rendering. Switching back to the game triggers an immediate check. [How detection works](docs/USAGE.en.md#choosing-a-game)
+
+- **Customize the HUD.** Group readings by device or [drag them along a single row](docs/images/en/single-order.png). Skins and HUD settings save automatically. Optional controls include [Keep HUD visible](docs/USAGE.en.md#keeping-the-hud-visible) and [OLED pixel shift](docs/USAGE.en.md#oled-pixel-shift).
+- **Choose a layout and skin.** [The layout adapts](docs/USAGE.en.md#language-and-window-layout) as you resize the window. The app follows your Windows display language. Choose [Classic, Liquid Glass, Midnight or Terracotta](docs/USAGE.en.md#choosing-a-skin) separately for the window and HUD.
+- **Record a run.** Turn on **Auto CSV** before the capture ends to [save frame times and session details](docs/USAGE.en.md#saving-recordings). It is off by default.
 
 ![Single row with sample FPS, GPU, CPU and RAM readings](docs/images/en/single-row.png)
 
-Extract the full package and open `FrameLite.exe`. Choose **English** or **简体中文** at the top of the window to switch the app and overlay while capture continues. To upgrade, export any recordings you want to keep and exit the old version. Copy your existing `FrameLite.ini` next to the new executable to keep your settings.
+To upgrade, export any recordings you want to keep and exit the old version. Copy your existing `FrameLite.ini` next to the new executable to keep your settings.
 
 [Quick start](#quick-start) · [User guide](docs/USAGE.en.md) · [Hardware support](#hardware-support) · [Build from source](#build-from-source) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -20,8 +24,8 @@ Windows 11 x64 is recommended. Testing on Windows 10 22H2 x64 is limited. The ex
 
 1. Extract the entire ZIP to a writable local folder. Keep the `vendor` directory beside `FrameLite.exe`.
 2. Run `FrameLite.exe`. If Windows requests administrator access, approve it to enable all selected metrics or cancel to show only available readings. Your selections and order are preserved. To skip the prompt, run `FrameLite.exe --no-elevate`.
-3. Leave **Auto** and **In-game HUD** on, then start your game. Try borderless windowed mode first. If detection fails, use **Select game** and choose the process that renders the game.
-4. To add CPU, GPU or RAM readings, open **Overlay → Metrics**, search in English or Chinese, select the metrics you want and choose **Apply**. Hardware monitoring is off by default.
+3. Check that **Auto** and **Show HUD** are on, then start your game or switch back to it. Try borderless windowed mode first. If detection fails, use **Select game** and choose the process that renders the game.
+4. To add CPU, GPU or RAM readings, open **Overlay → Metrics**, search in English or Chinese, select the readings you want and check that **Hardware** is on. Hardware monitoring is off by default.
 
 The built-in [PresentMon](https://github.com/GameTechDev/PresentMon) collector reads Windows ETW events. You can monitor FPS without installing MSI Afterburner, RTSS or PawnIO. Some systems require administrator access for ETW. See [startup and permissions](docs/USAGE.en.md#startup-and-permissions).
 
@@ -29,8 +33,11 @@ The built-in [PresentMon](https://github.com/GameTechDev/PresentMon) collector r
 
 ![Overview with Auto CSV enabled, frame-time peaks and simulated readings](docs/images/en/overview.png)
 
+- **Resize the window.** Drag an edge or corner. Wide windows show hardware readings beside the chart and place the two Capture panels side by side. Narrow windows split the Overlay editor into Metrics, Order, Position and Colors. [Midnight in a wide window](docs/images/en/midnight-home.png) · [Terracotta in a narrow window](docs/images/en/terracotta-home.png)
 - **Spot a stutter.** Hover over the chart to inspect peaks from the last 12 seconds. Each point shows the longest frame interval in a 100 ms slice.
-- **Customize the overlay.** Click a reading to edit it. Under **Overlay → Appearance**, choose **Grouped** for two to four columns per device or **Single row** for all readings on one line. Select **Apply** to save. [See the magnified preview](docs/images/en/single-detail.png)
+- **Reorder readings.** Click a reading in Overview to edit it. Grouped mode supports two to four columns per device. Under **Metrics**, choose **Single row** and drag readings horizontally in the preview to reorder them. Use **Order** in a narrow window.
+- **Move the overlay.** Drag the HUD in **Appearance** or **Position** in a narrow window. FrameLite saves the position when you release the mouse. Press Esc to return to Overview and keep your changes. [See the magnified preview](docs/images/en/single-detail.png)
+- **Adjust capture settings.** Use **Apply** to save changes to the frame source, recording window or refresh rates in **Capture**, or **Cancel** to discard them. Select **Sources** beside **Frame rate and recording** for sensor details.
 - **Save a run.** Turn on **Auto CSV** in **Overview**. Once the scene loads, select **Reset**. Select **Stop** to save the last 60, 120 or 300 seconds of recorded frames to `reports/`. For a one-time snapshot, use **Capture → Export now**.
 
 FPS only
@@ -90,6 +97,6 @@ The app uses C++17 and the bundled PresentMon code uses C++20. This preview was 
 
 ## Settings, privacy and license
 
-FrameLite stores settings in `FrameLite.ini` beside the executable. Exports go to `reports/`. The filenames and JSON metadata include game process details. Review those before sharing. FrameLite reads foreground window and process information locally. It has no telemetry upload, auto-update or driver installation feature.
+FrameLite stores settings in `FrameLite.ini` beside the executable. Exports go to `reports/`. The filenames and JSON metadata include game process details. Review those before sharing. FrameLite reads window and process information locally. With Auto on, it checks visible game windows once at startup and then follows foreground changes. It has no telemetry upload, auto-update or driver installation feature.
 
 Original FrameLite code is available under the [MIT License](LICENSE), copyright © 2026 selebate. [Third-party components](THIRD_PARTY_NOTICES.md) retain their respective licenses and notices.

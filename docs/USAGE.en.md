@@ -2,13 +2,19 @@
 
 [简体中文](USAGE.md) · **English** · [Project overview](../README.en.md) · [Build from source](../README.en.md#build-from-source)
 
-## Change the language
+## Language and window layout
 
-On first launch, FrameLite checks the Windows display language. Chinese systems start in Simplified Chinese. All other systems start in English.
+At every launch, FrameLite reads your Windows display language. The window and game overlay use Simplified Chinese for any Chinese display language and English for all others. Both interfaces accept searches in either language. Try `VRAM` or `显存温度` to find GPU memory temperature.
 
-Select **English** or **简体中文** at the top of the window to switch the app and in-game overlay immediately. Changing languages keeps the current recording, selected metrics and display order. FrameLite saves your choice in `FrameLite.ini` beside the executable.
+Drag an edge or corner of the main window to resize it, or maximize the window. The layout adapts to the available space.
 
-Search in either language. For instance, enter `VRAM` or `显存温度` to find GPU memory temperature. If **Auto CSV** or **Single row** is missing, check that you have [v0.1.0-preview.3](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.3) or later.
+| Window | Layout |
+|---|---|
+| [Narrow · Terracotta](images/en/terracotta-home.png) | Overlay has four tabs. Choose readings under **Metrics**, arrange them under **Order**, then customize **Position** and **Colors**. |
+| [Standard · Classic](images/en/overview.png) | **Metrics** combines selection and ordering. **Appearance** combines position and color controls. |
+| [Wide · Midnight](images/en/midnight-home.png) | Overview shows hardware readings to the right of the chart. Capture shows recording and refresh settings side by side. |
+
+This guide covers [FrameLite v0.1.0-preview.4](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.4). Learn about [detecting running games](#choosing-a-game), [reordering a single row](#reordering-a-single-row), [skins](#choosing-a-skin), [Keep HUD visible](#keeping-the-hud-visible) and [OLED pixel shift](#oled-pixel-shift).
 
 ## Startup and permissions
 
@@ -37,17 +43,29 @@ To request administrator access again, stop capture and export anything you want
 
 ## Choosing a game
 
-Leave **Auto** enabled and bring the game to the foreground. FrameLite checks the window and looks for sustained frame submissions. Detection may take a few seconds. Other continuously rendered windows can occasionally be selected. Use **Select game** to lock onto the game's rendering process. Re-enable **Auto** to resume automatic switching.
+**If the game is already running**, **Auto** gives a foreground game priority. At launch only, when Overview or the desktop is in front, FrameLite also checks for visible, non-minimized windows from recognized game engines. If the qualifying windows belong to one process, FrameLite verifies continued frame submissions or an advancing RTSS frame count before monitoring it. If several processes qualify, bring the intended game to the foreground.
+
+Returning to the game triggers a fresh check immediately, even if the last check timed out waiting for frames. Restore or resume a minimized or paused game so it can render again. If detection fails or picks the wrong window, use **Select game** to lock onto the rendering process. Re-enable **Auto** to resume automatic switching.
+
+Check **Overview** for capture status. With **Show HUD** on, the HUD appears only over the foreground game by default. To see it on the desktop too, enable [Keep HUD visible](#keeping-the-hud-visible).
 
 | Action | Effect |
 |---|---|
-| Switch to the desktop | The HUD hides. Capture continues while the game runs. |
-| Disable **In-game HUD** | The game overlay hides. Frame recording and enabled hardware polling continue. |
+| Switch to the desktop or another display | The HUD hides by default. With **Keep HUD visible** on, it stays on the game's display. Capture continues in both modes. |
+| Disable **Show HUD** in the top bar | The overlay hides. Frame recording and enabled hardware polling continue. The switch stays off across launches until you turn it back on. |
 | Disable **Hardware** | Regular sensor polling pauses. Your chosen metrics and order are preserved. Opening the editor can still sample readings for the preview. |
 | Select **Reset** | After confirmation, the current recording is cleared and a new measurement begins. |
 | Select **Stop** | The current results stay available. Automatic detection avoids immediately picking the same process again. |
 | Switch games | FrameLite ends the current capture and starts a separate one. The previous recording remains available under **Capture → Export now**. |
-| Close the main window | FrameLite follows the **Auto CSV** setting without a routine export prompt. It still prompts you about unapplied settings or failed exports. |
+| Close the main window | FrameLite follows the **Auto CSV** setting without a routine export prompt. It still prompts you about unapplied Capture settings or failed exports. |
+
+### Keeping the HUD visible
+
+Open **Overlay** and turn on **Keep HUD visible**. The change takes effect immediately and saves automatically. Turn it off to show the HUD only when the game is in front.
+
+![Keep HUD visible enabled on the Appearance tab, with sample readings](images/en/glass-style.png)
+
+When you press Alt+Tab or use another screen, the HUD stays on the game's display and passes clicks through. A background game may pause rendering or cap its frame rate. The HUD hides if you stop monitoring, exit the game, disable **Show HUD** in the top bar or have no available readings.
 
 ## Saving recordings
 
@@ -73,22 +91,30 @@ Look in `reports/` beside the executable. Each CSV filename includes the process
 
 ## Choosing metrics
 
+**Overlay settings take effect immediately and save automatically.** This includes selected readings, layout, appearance and switches. When you drag a reading, the HUD preview or a slider, FrameLite saves the result when you release the mouse. Press Esc or select **Overview** to leave the editor and keep your changes. To undo a change, select the previous setting again.
+
 ![Metric editor with sample readings](images/en/metrics.png)
 
 1. Open **Overlay → Metrics** or click a reading in **Overview** to jump directly to its category. **Edit metrics** opens your selection.
-2. Search in English or Chinese, choose a category, or scroll the list using the wheel or scrollbar. Select a row to toggle it. Hover over an item to highlight its place in the preview.
-3. Drag within a device group to reorder its metrics. Drag a CPU metric onto a GPU metric to move the entire CPU group. Frame metrics come first.
-4. Check that **Hardware** is enabled if you want sensor readings. Select **Apply** to save the layout or **Cancel** to discard the edits.
+2. Search in English or Chinese, choose a category, or scroll the list using the wheel or scrollbar. Select a row to toggle it. When the list and preview appear together, hover over an item to highlight its place in the preview.
+3. Drag within a device group to reorder its metrics. In a narrow window, open **Order** first. Drag a CPU metric onto a GPU metric to move the entire CPU group. Frame metrics come first.
+4. Uncheck FPS, 1% Low or 0.1% Low individually to hide them. With a hardware metric selected, **Clear sensors** removes all hardware readings. To pause polling and keep your selection, turn off **Hardware**.
 
 VRAM use, clock and temperature belong to GPU. Memory module temperatures belong to RAM. Empty groups take no space. The HUD hides if there are no visible metrics.
+
+### Reordering a single row
+
+Choose **Single row** under **Metrics → HUD layout** or **Order → HUD layout** in a narrow window. The preview shows a horizontal strip in HUD order. Drag a reading left or right and release it to save the new order. If the strip extends beyond the preview, use the left and right arrows or scroll the mouse wheel over the strip to move one metric at a time. Scrolling affects only the preview. The in-game HUD still shows the full row.
+
+![Single-row ordering preview with horizontal dragging and scrolling](images/en/single-order.png)
 
 ## Appearance and placement
 
 ![Appearance settings with sample data](images/en/appearance.png)
 
-The in-game overlay passes mouse clicks through to the game. To move it, open **Overlay → Appearance** and drag the overlay inside the preview. You can also choose a position on the nine-point grid and fine-tune the horizontal position, vertical position and edge margin.
+The in-game overlay passes mouse clicks through to the game. To move it, open **Overlay → Appearance** and drag the overlay inside the preview. You can also choose a position on the nine-point grid and fine-tune the horizontal position, vertical position and edge margin. In a narrow window, use **Position** to move the HUD and **Colors** to set its colors.
 
-Select **Single row → Apply** to show all readings from left to right. Wide rows scale down to fit your screen. For larger text, choose Compact spacing or select fewer metrics.
+Select **Single row** to show all readings from left to right. Wide rows scale down to fit your screen. For larger text, choose Compact spacing or select fewer metrics.
 
 ![Single row with sample FPS and hardware readings](images/en/single-row.png)
 
@@ -96,7 +122,7 @@ Hover over the scaled preview to magnify the readings under the pointer. Drag th
 
 ![Single row preview with the highlighted section enlarged below](images/en/single-detail.png)
 
-You can also choose **Single row** under **Metrics → HUD layout**. The grid above it is for reordering. Choosing two, three or four columns switches to grouped mode with that column count. To restore the previous count, choose **Appearance → Grouped**.
+To [reorder the readings](#reordering-a-single-row), drag them in the **Metrics** preview. Choosing two, three or four columns under **HUD layout** switches to grouped mode with that column count. To restore the previous count, choose **Appearance → Grouped**.
 
 | Setting | Options |
 |---|---|
@@ -109,9 +135,38 @@ You can also choose **Single row** under **Metrics → HUD layout**. The grid ab
 
 The appearance preview uses sample values and may scale the overlay to fit. The in-game overlay also scales down if needed to stay on screen.
 
+### OLED pixel shift
+
+Open **Overlay → Appearance** or **Overlay → Position** in a narrow window. Turn on **OLED pixel shift**. It is off by default. Only the game HUD moves. The main window, preview and saved anchor stay in place.
+
+While visible, the HUD moves one physical pixel horizontally or vertically every two minutes. It stays within two pixels of the saved position on each axis. At screen edges the movement folds inward or is limited by available space. Hiding the HUD pauses the countdown. With **Keep HUD visible** on, the HUD continues to shift as long as it remains visible. Turn pixel shift off to return to the saved position.
+
+Pixel shift reduces the time static text stays at one position. It cannot guarantee protection against burn-in.
+
+### Choosing a skin
+
+Select **Skins** in the top right. First choose **Both**, **Window** or **Overlay**, then select a skin card. **Each card takes effect immediately and saves automatically.** The picker stays open so you can keep adjusting. To mix two skins, try **Window → Midnight** followed by **Overlay → Liquid Glass**.
+
+Click ×, press Esc or click outside the picker to close it. Your choices stay in effect. To restore the previous skin, choose the same target and select its original card.
+
+![Skin picker with a sample overlay](images/en/skins.png)
+
+| Skin | Window and overlay |
+|---|---|
+| [Classic](images/en/overview.png) | A light window and your chosen HUD background color. |
+| [Liquid Glass](images/en/glass-home.png) | Curved highlights and refraction over the app's own background. The [HUD](images/en/glass-hud.png) uses cached reflections without capturing game frames. |
+| [Midnight](images/en/midnight-home.png) | A navy window with cyan accents and a cool blue gradient on the [HUD](images/en/midnight-hud.png). |
+| [Terracotta](images/en/terracotta-home.png) | A parchment background with terracotta and amber accents. The warm [HUD](images/en/terracotta-hud.png) has a thin gold rim. |
+
+Skins preserve text colors, background color settings, transparency, placement and spacing. Midnight and Terracotta tint your chosen background color. At 100% background transparency, only the text is visible. Changing skins leaves pending Capture settings untouched. **Reset style** preserves the skin. Existing Liquid Glass choices carry over when you upgrade.
+
+![Single-row glass overlay with sample values](images/en/glass-strip.png)
+
 ## Capture and refresh rates
 
 ![Capture settings and editable refresh intervals](images/en/capture.png)
+
+**Capture settings require confirmation.** After changing the frame source, recording window or refresh rates, select **Apply** to save or **Cancel** to discard edits on this page. For details on sensor data and hardware requirements, select **Sources** beside **Frame rate and recording**.
 
 Stop capture before changing **Capture → Frame source**. **Auto · PresentMon first** tries the built-in collector and falls back to an existing RTSS session if needed. **PresentMon only** disables fallback. **RTSS** requires RTSS to be running and tracking the game. FrameLite does not launch RTSS.
 
@@ -122,6 +177,8 @@ Stop capture before changing **Capture → Frame source**. **Auto · PresentMon 
 | Hardware sampling | 250–60,000 ms, default 1,000 | How often FrameLite polls selected sensors. Some devices have their own limits. |
 
 Select a preset or enter whole milliseconds and choose **Apply**. For example, FPS display at 500 ms updates twice per second while hardware sampling at 2,000 ms polls every two seconds. Neither interval changes frame collection.
+
+When **Overview** is idle, the regular hardware preview interval is at least five seconds. A longer interval remains unchanged. The dashboard shows the effective interval. Opening settings, probing a game or starting a capture restores your configured interval. A game being monitored in the background keeps its regular cadence.
 
 - Live FPS, both lows and recent mean frame time use the most recent second. [Why the two lows can match](../README.en.md#why-the-two-lows-can-match)
 - ETW can deliver events in batches, so rapid refreshes can show repeated values. FrameLite aggregates live readings roughly every 100 ms of frame time. Display intervals over a second may hide brief stutters.
@@ -152,7 +209,7 @@ If you already use Afterburner or HWiNFO, you can enable shared memory to supply
 
 **FPS differs from another tool.** Built-in capture measures application frame submissions. Some generated frames, including those produced by DLSS frame generation, may be absent. RTSS can also sample at a different point in the rendering pipeline.
 
-**The dashboard works but the game overlay is missing.** Check **In-game HUD**, enable at least one available metric and turn on **Hardware** for hardware-only layouts. Try borderless windowed mode with the game in the foreground. To reset placement and colors, choose **Overlay → Appearance → Reset style → Apply**.
+**The dashboard works but the game overlay is missing.** Check **Show HUD**, enable at least one available metric and turn on **Hardware** for hardware-only layouts. Try borderless windowed mode with the game in the foreground. To reset placement and colors, choose **Overlay → Appearance → Reset style**.
 
 **A metric shows a dash or disappears.** Allow two polling cycles, then check the source or availability hint in **Overlay → Metrics**. Standard access hides unavailable readings. Administrator access still depends on compatible hardware, drivers and data sources.
 

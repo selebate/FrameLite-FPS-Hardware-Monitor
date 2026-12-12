@@ -221,7 +221,7 @@ struct HudMetrics {
     int pad,device,cell,framePitch,frameStep,rowStep,gap,inset;
 };
 struct SensorPrefs {
-    Language language=defaultLanguage();
+    Skin windowSkin=Skin::Classic;
     RefreshPrefs refresh;
     HudStyle style;
     int source=0,period=1,spacing=1;
@@ -234,7 +234,7 @@ struct SensorPrefs {
         };
         return layouts[std::clamp(spacing,0,2)];
     }
-    bool enabled=false,singleRow=false;
+    bool enabled=false,singleRow=false,keepOverlay=false,oledShift=false,hudVisible=true;
     int columns=3;
     std::vector<SensorId> order={GpuLoad,GpuTemp,GpuWatts,VramUsed,CpuLoad,RamUsed};
     std::vector<FrameId> frames={FpsNow,Fps1,Fps01,FpsAverage};
@@ -283,6 +283,7 @@ struct SensorPrefs {
         default:return 89;
         }
     }
+    int stripCellWidth(int slot)const{return stripField(slot)+2*(geometry().inset-1);}
     // The renderer and the geometry calculation walk the same ordered cells.
     // The first cell of each device owns the inline device caption before it.
     template<class Visit> int stripLayout(Visit visit)const{
@@ -291,7 +292,7 @@ struct SensorPrefs {
         int x=g.pad;
         auto append=[&](int slot,bool device){
             if(device)x+=g.device+g.inset;
-            int w=stripField(slot)+2*(g.inset-1);
+            int w=stripCellWidth(slot);
             visit(slot,x,w,device);
             x+=w;
         };
@@ -341,8 +342,10 @@ struct SensorPrefs {
         return out+"\r\n"+refresh.encode()+"\r\n[Capture]\r\nSource="+std::to_string(source)+
             "\r\nPeriodIndex="+std::to_string(period)+"\r\nExportOnEnd="+(exportOnEnd?"1":"0")+"\r\n"+style.encode()+
             "HudSpacing="+std::to_string(spacing)+"\r\nHudSingleRow="+(singleRow?"1":"0")+
-            "\r\n\r\n[Interface]\r\nLanguage="+
-            (language==Language::English?"en":"zh-CN")+"\r\n";
+            "\r\nHudVisible="+(hudVisible?"1":"0")+
+            "\r\nHudKeepVisible="+(keepOverlay?"1":"0")+
+            "\r\nHudOledShift="+(oledShift?"1":"0")+
+            "\r\n\r\n[Interface]\r\nWindowSkin="+std::to_string(int(windowSkin))+"\r\n";
     }
     static SensorPrefs decode(std::string_view text) {
         SensorPrefs p;
@@ -356,8 +359,14 @@ struct SensorPrefs {
             if(row=="ExportOnEnd=0")p.exportOnEnd=false;
             if(row=="HudSingleRow=1")p.singleRow=true;
             if(row=="HudSingleRow=0")p.singleRow=false;
-            if(row=="Language=en")p.language=Language::English;
-            if(row=="Language=zh-CN")p.language=Language::Chinese;
+            if(row=="HudVisible=1")p.hudVisible=true;
+            if(row=="HudVisible=0")p.hudVisible=false;
+            if(row=="HudKeepVisible=1")p.keepOverlay=true;
+            if(row=="HudKeepVisible=0")p.keepOverlay=false;
+            if(row=="HudOledShift=1")p.oledShift=true;
+            if(row=="HudOledShift=0")p.oledShift=false;
+            if(row.substr(0,11)=="WindowSkin=")decodeSkin(row.substr(11),p.windowSkin);
+            if(row.substr(0,12)=="WindowGlass=")decodeSkin(row.substr(12),p.windowSkin,true);
             auto option=[&](std::string_view key,int maximum,int& dest){
                 if(row.size()==key.size()+1&&row.substr(0,key.size())==key&&
                    row.back()>='0'&&row.back()<='0'+maximum)dest=row.back()-'0';

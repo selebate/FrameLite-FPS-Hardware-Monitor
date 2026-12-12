@@ -35,7 +35,7 @@ template<class Core> class BasicPresent {
     Core* active_=nullptr; // borrowed only under lock_
     bool quit_=false;
     ULONG error_=0;
-    bool full_=false;
+    bool full_=false,drained_=false;
     uint64_t generation_=0;
     DWORD closingPid_=0;
     uint64_t until_=0,tailHz_=0,tailGeneration_=0;
@@ -70,12 +70,27 @@ template<class Core> class BasicPresent {
             }
             {
                 std::lock_guard<std::mutex> guard(lock_);
-                active_=&trace;full_=selected.display;++generation_;
+                active_=&trace;full_=selected.display;drained_=false;++generation_;
             }
             HANDLE wait[]={change_,pump.native_handle()};
             bool unexpected=false;
+            // ETW can hold a sparse first buffer for a second. Wake once
+            // during a fresh automatic probe, never on capture or fallback.
+            DWORD delay=!selected.main&&selected.next&&!selected.display?190:INFINITE;
             for(;;){
-                DWORD signal=WaitForMultipleObjects(2,wait,FALSE,INFINITE);
+                DWORD signal=WaitForMultipleObjects(2,wait,FALSE,delay);
+                delay=INFINITE; // a changed demand cancels the original probe
+                if(signal==WAIT_TIMEOUT){
+                    bool flush;
+                    {
+                        std::lock_guard<std::mutex> guard(lock_);
+                        flush=!drained_&&!wanted_.main&&wanted_.next==selected.next&&!wanted_.display;
+                    }
+                    // The service owns this session until stop() below.
+                    // Never hold the UI's poll/request lock over ControlTrace.
+                    if(flush)trace.flushFirstBatch();
+                    continue;
+                }
                 std::lock_guard<std::mutex> guard(lock_);
                 unexpected=signal!=WAIT_OBJECT_0;
                 if(unexpected||quit_||wanted_.empty()||selected.display!=wanted_.display){
@@ -154,6 +169,7 @@ public:
             active_->drainAll([&](DWORD pid,uint64_t chain,uint64_t time,bool gap){
                 if(wanted_.contains(pid))out.push_back({pid,chain,time,gap});
             });
+            if(!out.empty())drained_=true;
         }
         return ERROR_SUCCESS;
     }
@@ -192,13 +208,28 @@ public:
 // Foreground debounce, negative cache and a bounded trial period. A new PID
 // never inherits a previous game's samples. Time values here are monotonic ms.
 struct Discovery {
-    DWORD seen=0, quiet=0;
-    uint64_t since=0, retry=0, started=0;
-    HWND window=nullptr;
-    bool ready(DWORD pid,HWND hwnd,uint64_t now){
-        if(pid!=seen||hwnd!=window){seen=pid;window=hwnd;since=now;}
-        return pid && (pid!=quiet||now>=retry) && now-since>=350;
+    DWORD seen=0,quiet=0,focusedPid=0;
+    uint64_t since=0,retry=0;
+    HWND window=nullptr,quietWindow=nullptr,focusedWindow=nullptr;
+    // Track actual foreground transitions independently from the candidate.
+    // While the dashboard is in front these may be different processes.
+    bool focus(DWORD pid,HWND hwnd){
+        if(focusedPid==pid&&focusedWindow==hwnd)return false;
+        focusedPid=pid;focusedWindow=hwnd;
+        if(pid&&pid==quiet){quiet=0;quietWindow=nullptr;retry=0;}
+        return true;
     }
-    void reject(DWORD pid,uint64_t now){quiet=pid;retry=now+20000;started=0;}
+    bool cooling(DWORD pid,HWND hwnd,uint64_t now)const{
+        return pid&&pid==quiet&&hwnd==quietWindow&&now<retry;
+    }
+    bool ready(DWORD pid,HWND hwnd,uint64_t now,bool fast=false){
+        if(pid!=seen||hwnd!=window){seen=pid;window=hwnd;since=now;}
+        return pid&&!cooling(pid,hwnd,now)&&(fast||now-since>=350);
+    }
+    void reject(DWORD pid,uint64_t now,bool engine=false){
+        bool repeated=quiet==pid&&quietWindow==window;
+        quiet=pid;quietWindow=window;
+        retry=now+(engine?(repeated?5000:1500):20000);
+    }
 };
 } // namespace fl

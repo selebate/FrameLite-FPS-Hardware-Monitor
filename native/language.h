@@ -15,14 +15,15 @@ inline const wchar_t* tr(const wchar_t* zh,const wchar_t* en){return english()?e
 inline Language languageFor(LANGID id){
     return PRIMARYLANGID(id)==LANG_CHINESE?Language::Chinese:Language::English;
 }
+// Follow the current user's Windows display language on every launch.
+// Keyboard layouts, region settings and legacy INI entries have no effect.
 inline Language defaultLanguage(){return languageFor(GetUserDefaultUILanguage());}
 inline const wchar_t* windowTitle(){
     return tr(L"FrameLite · 游戏帧率与硬件监控",L"FrameLite · Game FPS & Hardware Monitor");
 }
 inline const wchar_t* searchCue(){return tr(L"搜索指标",L"Search metrics");}
 
-// Long-lived capture states must change language too, even while a game is
-// paused. Keep both literals and the numeric arguments until the next paint.
+// Keep status messages and numeric arguments separate until paint.
 struct Notice {
     const wchar_t* zh=L"";
     const wchar_t* en=L"";

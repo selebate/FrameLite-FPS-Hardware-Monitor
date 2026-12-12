@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -11,6 +12,14 @@ struct RefreshPrefs {
     unsigned displayMs=0; // Existing files use zero for the default display cadence.
     unsigned hardwareMs=defaultMs;
     unsigned display() const {return displayMs?displayMs:defaultMs;}
+    // Standby is a runtime policy, never written into the user's preferences.
+    unsigned hardwarePeriod(bool idleHome)const{
+        return idleHome&&hardwareMs<5000u?5000u:hardwareMs;
+    }
+    static constexpr unsigned pumpPeriod(unsigned normal,bool idleHome,bool exporting,bool candidate){
+        // Check the next foreground candidate just after the 350 ms debounce.
+        return !idleHome||exporting?normal:candidate?360u:500u;
+    }
     template<class Char>
     static unsigned parse(std::basic_string_view<Char> value,unsigned minValue){
         if(value.empty()||value.size()>5)return 0;
@@ -49,7 +58,7 @@ struct RateBox {
 };
 struct RefreshPanel {
     enum { DisplayFirst=0, HardwareFirst=6, PresetCount=12, ResetRates=PresetCount,
-           PickSource, Stop, Access, Period60, Period120, Period300, CancelRates, ApplyRates, ExportNow, RateControls };
+           PickSource, Stop, Access, Period60, Period120, Period300, CancelRates, ApplyRates, ExportNow, Sources, RateControls };
     static constexpr unsigned rates[PresetCount]={100,250,500,1000,2000,5000,250,500,1000,2000,3000,5000};
     bool open=false;
     int hover=-1,focus=-1,pressed=-1;
@@ -85,24 +94,69 @@ struct RefreshPanel {
         if(id==Stop)return collecting;
         return id>=0&&id<RateControls;
     }
-    static constexpr RateBox field(int row){return {725,456+96*row,100,34};}
-    static constexpr RateBox box(int id){
-        if(id>=DisplayFirst&&id<PresetCount)return {249+(id%6)*73,456+96*(id/6),66,34};
+    // All control rectangles, including the native EDITs, share this layout
+    // with the painted cards. Keep substantial controls at their native size.
+    static constexpr RateBox card(int which,int w=900,int h=700){
+        constexpr int margin=25,top=124,gap=18,bottom=83;
+        int width=w-2*margin,height=h-top-bottom;
+        if(w>=1200){
+            int left=(width-gap)/2;
+            return which?RateBox{margin+left+gap,top,width-gap-left,height}:
+                         RateBox{margin,top,left,height};
+        }
+        int upper=(height-gap+3)/2;
+        return which?RateBox{margin,top+upper+gap,width,height-upper-gap}:
+                     RateBox{margin,top,width,upper};
+    }
+    static constexpr int heading(int which,int w,int h){
+        return which||card(0,w,h).h>=350?44:35;
+    }
+    static constexpr int center(int which,int row,int w,int h){
+        auto b=card(which,w,h);
+        int head=heading(which,w,h);
+        return b.y+head+(b.h-head)*(row*2+1)/(which?4:6);
+    }
+    static constexpr bool stacked(int which,int w,int h){
+        return card(which,w,h).h>=350;
+    }
+    static constexpr RateBox field(int row,int w=900,int h=700){
+        auto b=card(1,w,h);
+        int offset=stacked(1,w,h)?11:b.w<820?0:-17;
+        return {b.x+b.w-150,center(1,row,w,h)+offset,100,34};
+    }
+    static constexpr RateBox box(int id,int w=900,int h=700){
+        auto timing=card(1,w,h);
+        if(id>=DisplayFirst&&id<PresetCount){
+            auto edit=field(id/6,w,h);
+            if(timing.w>=820&&!stacked(1,w,h))
+                return {edit.x-476+(id%6)*73,edit.y,66,34};
+            int x=timing.x+20;
+            int step=(edit.x-x-18)/6;
+            return {x+(id%6)*step,edit.y,step-5,34};
+        }
+        auto capture=card(0,w,h);
+        bool stack=stacked(0,w,h);
+        int left=capture.x+20,right=capture.x+capture.w-18;
+        int row=id==Access?1:id>=Period60&&id<=Period300?2:0;
+        int y=center(0,row,w,h)+(stack?10:-17);
         switch(id){
-        case ExportNow:  return {741,74,134,36};
-        case ResetRates: return {744,388,120,30};
-        case CancelRates:return {642,650,102,34};
-        case ApplyRates: return {752,650,122,34};
-        case PickSource: return {647,176,210,34};
-        case Stop:       return {527,176,102,34};
-        case Access:     return {741,244,116,34};
-        case Period60:case Period120:case Period300:
-            return {557+102*(id-Period60),312,96,34};
+        case ExportNow:  return {w-159,74,134,36};
+        case Sources:    return {capture.x+capture.w-131,capture.y+(heading(0,w,h)-30)/2,120,30};
+        case ResetRates: return {timing.x+timing.w-131,timing.y+7,120,30};
+        case CancelRates:return {w-258,h-50,102,34};
+        case ApplyRates: return {w-148,h-50,122,34};
+        case PickSource: return {stack?left:right-210,y,stack?268:210,34};
+        case Stop:       return {stack?left+280:right-330,y,102,34};
+        case Access:     return {stack?left:right-116,y,116,34};
+        case Period60:case Period120:case Period300:{
+            int step=stack?std::min(156,(right-left)/3):102;
+            return {(stack?left:right-300)+(id-Period60)*step,y,step-6,34};
+        }
         default:return {};
         }
     }
-    static int hit(int x,int y){
-        for(int i=0;i<RateControls;++i)if(box(i).contains(x,y))return i;
+    static int hit(int x,int y,int w=900,int h=700){
+        for(int i=0;i<RateControls;++i)if(box(i,w,h).contains(x,y))return i;
         return -1;
     }
 };

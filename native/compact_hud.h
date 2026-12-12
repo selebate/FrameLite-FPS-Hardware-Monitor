@@ -4,11 +4,17 @@
 class CompactHud {
     enum Face { Label, Number };
     HFONT fonts_[2][20]{};
+    struct FixedText {
+        int available=-1, size=0, width=0, center2=0;
+    };
+    FixedText deviceText_[3]{};
+    int digitCenter2_[20]{}, dashCenter2_[20]{};
     // Fixed anchors per metric. Only a change in cell width or DPI needs
     // another measurement of captions, units and the reserved numeric field.
     struct CellLayout {
         int width=0,trim=0,caption=0,gap=0,unit=0,space=0;
         bool strip=false;
+        FixedText titleText,unitText;
     };
     CellLayout cells_[FrameCount+SensorCount]{};
     int dpi_=0;
@@ -19,6 +25,9 @@ class CompactHud {
     void release(){
         for(auto& face:fonts_)for(auto& f:face)if(f){DeleteObject(f);f=nullptr;}
         for(auto& cell:cells_)cell={};
+        for(auto& device:deviceText_)device={};
+        std::fill_n(digitCenter2_,_countof(digitCenter2_),0);
+        std::fill_n(dashCenter2_,_countof(dashCenter2_),0);
     }
     int px(int x)const{return MulDiv(x,dpi_,96);}
     void fill(HDC dc, int x,int y,int w,int h,COLORREF c)const{
@@ -28,32 +37,75 @@ class CompactHud {
     }
     // Sizes and coordinates passed here are logical, returned widths are device
     // pixels. Build each face once per DPI, including narrower fallback sizes.
-    SIZE measure(HDC dc,std::wstring_view s,Face face,int size) {
+    void selectFont(HDC dc,Face face,int size) {
         size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
         auto& f=fonts_[face][size];
         if(!f)f=CreateFontW(-std::max(1,px(size)),0,0,0,face==Number?FW_SEMIBOLD:FW_NORMAL,
             FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY,DEFAULT_PITCH,face==Number||englishLabels_?L"Segoe UI":L"Microsoft YaHei UI");
         SelectObject(dc,f);
+    }
+    SIZE measure(HDC dc,std::wstring_view s,Face face,int size) {
+        selectFont(dc,face,size);
         SIZE bounds{};
         GetTextExtentPoint32W(dc,s.data(),int(s.size()),&bounds);
         return bounds;
     }
+    // Line boxes include different amounts of ascent and descent for YaHei,
+    // Segoe and lowercase units. Cache twice the glyph center relative to
+    // TA_TOP so all runs use the same physical row center, including half pixels.
+    static int inkCenter2(HDC dc,std::wstring_view text,int fallback){
+        TEXTMETRICW tm{};
+        if(!GetTextMetricsW(dc,&tm))return fallback;
+        const MAT2 identity{{0,1},{0,0},{0,0},{0,1}};
+        int top=tm.tmHeight,bottom=0;
+        for(auto ch:text){
+            if(ch==L' ')continue;
+            GLYPHMETRICS gm{};
+            if(GetGlyphOutlineW(dc,ch,GGO_METRICS,&gm,0,nullptr,&identity)==GDI_ERROR)return fallback;
+            if(!gm.gmBlackBoxY)continue;
+            int y=tm.tmAscent-gm.gmptGlyphOrigin.y;
+            top=std::min(top,y);bottom=std::max(bottom,y+int(gm.gmBlackBoxY));
+        }
+        return bottom>top?top+bottom:fallback;
+    }
     void draw(HDC dc,std::wstring_view s,Face face,int size,COLORREF c,
-              int x,int y,int width,int height,bool right=false){
-        if(s.empty()||width<=0)return;
-        SIZE bounds=measure(dc,s,face,size);
-        const int minimum=right&&face==Number?8:9;
-        while(size>minimum&&bounds.cx>width)bounds=measure(dc,s,face,--size);
+              int x,int y,int width,int height,FixedText* fixed=nullptr){
+        if(s.empty()||width<=0||height<=0)return;
+        const bool right=!fixed;
+        int runWidth=0,center2=0;
+        if(fixed&&fixed->available==width){
+            selectFont(dc,face,fixed->size);
+            runWidth=fixed->width;center2=fixed->center2;
+        }else{
+            size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
+            SIZE bounds=measure(dc,s,face,size);
+            const int minimum=right?8:9;
+            while(size>minimum&&bounds.cx>width)bounds=measure(dc,s,face,--size);
+            runWidth=bounds.cx;
+            if(fixed){
+                center2=inkCenter2(dc,s,bounds.cy);
+                *fixed={width,size,runWidth,center2};
+            }else{
+                // A single reference per size keeps the baseline independent
+                // of the current digits, decimal point or estimate prefix.
+                bool missing=s==L"—";
+                int& center=missing?dashCenter2_[size]:digitCenter2_[size];
+                if(!center)center=inkCenter2(dc,missing?L"—":L"0123456789",bounds.cy);
+                center2=center;
+            }
+        }
         RECT clip{x,y,x+width,y+height};
         SetTextColor(dc,c);
-        if(bounds.cx<=width) {
-            ExtTextOutW(dc,right?x+width-bounds.cx:x,y+(height-bounds.cy)/2,ETO_CLIPPED,
+        int origin=y+MulDiv(height-center2,1,2);
+        if(runWidth<=width) {
+            ExtTextOutW(dc,right?x+width-runWidth:x,origin,ETO_CLIPPED,
                         &clip,s.data(),UINT(s.size()),nullptr);
         } else {
             // Extreme readings must not overlap the next column.
+            clip.top=std::max(clip.top,LONG(origin));
             DrawTextW(dc,s.data(),int(s.size()),&clip,DT_NOPREFIX|DT_SINGLELINE|
-                      DT_VCENTER|DT_END_ELLIPSIS|(right?DT_RIGHT:DT_LEFT));
+                      DT_END_ELLIPSIS|(right?DT_RIGHT:DT_LEFT));
         }
     }
     void cell(HDC dc,int slot,std::wstring_view title,std::wstring_view number,int x,int y,
@@ -98,11 +150,11 @@ class CompactHud {
             field.gap=strip?px(3):idealGap;
         }
         left+=field.trim;right-=field.trim;
-        draw(dc,title,Label,11,HudLayer::labelMask,left,top,field.caption,h);
-        if(valid&&!unit.empty())draw(dc,unit,Label,10,HudLayer::mutedMask,right-field.unit,top+px(1),field.unit,h-px(1));
+        draw(dc,title,Label,11,HudLayer::labelMask,left,top,field.caption,h,&field.titleText);
+        if(valid&&!unit.empty())draw(dc,unit,Label,10,HudLayer::mutedMask,right-field.unit,top,field.unit,h,&field.unitText);
         int numLeft=left+field.caption+field.gap;
         draw(dc,number,Number,13,valid?HudLayer::valueMask:HudLayer::mutedMask,
-             numLeft,top,right-field.unit-field.space-numLeft,h,true);
+             numLeft,top,right-field.unit-field.space-numLeft,h);
     }
 public:
     CompactHud()=default;
@@ -161,7 +213,8 @@ public:
             const auto& old=*stripSample_;
             if(old.order==p.order&&old.frames==p.frames&&old.enabled==p.enabled&&old.spacing==p.spacing&&
                old.style.value==p.style.value&&old.style.label==p.style.label&&
-               old.style.background==p.style.background&&old.style.transparency==p.style.transparency)
+               old.style.background==p.style.background&&old.style.transparency==p.style.transparency&&
+               old.style.skin==p.style.skin)
                 return true;
         }
         stripSample_.reset();
@@ -198,7 +251,8 @@ public:
                         RoundRect(dc,l,top,r,bottom,px(8),px(8));
                     }
                     int offset=std::max(0,(r-l-int(size.cx))/2);
-                    draw(dc,caption,Number,11,HudLayer::labelMask,l+offset,top,r-l-offset,bottom-top);
+                    draw(dc,caption,Number,11,HudLayer::labelMask,l+offset,top,r-l-offset,bottom-top,
+                         &deviceText_[deviceOf(SensorId(slot-FrameCount))]);
                 }else if(x!=pad)fill(dc,x,y+5,1,h-10,slot<FrameCount?rule:hairline);
                 if(slot<FrameCount){
                     auto id=FrameId(slot);
@@ -237,7 +291,7 @@ public:
                     int groupRows=layout.rowOf[layout.groupEnd(start)-1]-row+1;
                     int band=groupRows==2?2*g.rowStep:g.rowStep;
                     draw(dc,deviceLabel(head),Number,11,HudLayer::labelMask,px(pad+4),px(y),
-                         px(g.device-8),px(y+band)-px(y));
+                         px(g.device-8),px(y+band)-px(y),&deviceText_[deviceOf(head)]);
                 }
                 for(int i=start;i<layout.begin[row+1];++i){
                     auto id=layout.items[i];int j=i-start,x=pad+g.device+j*span/cols;

@@ -14,18 +14,18 @@ struct EditorBox {
 // FrameCount keys belong to the frame list, the others to the hardware list.
 struct SensorEditor {
     enum { CpuTab, RamTab, GpuTab, FramesTab, AllTab, SelectedTab,
-        PrevPage,NextPage,Up,Down,Remove,Two,Three,Four,Defaults,Clear,Help,Cancel,Enable,
-        Compact,Regular,Relaxed,Hardware,PrevList,NextList,Items,Appearance,ClearSearch,SingleRow,ControlCount,
-        ScrollBar=ControlCount,Left=32,Right=64,HardwareRight=80,Rows=11,Top=218,Step=36,Limit=HardwareRight+32 };
+        PrevPage,NextPage,Up,Down,Remove,Two,Three,Four,Defaults,ClearHardware,Back,
+        Compact,Regular,Relaxed,Hardware,PrevList,NextList,Items,Appearance,ClearSearch,SingleRow,KeepVisible,ControlCount,
+        ScrollBar=ControlCount,Left=32,Right=64,HardwareRight=80,Rows=11,Top=218,Step=36,Limit=HardwareRight+int(SensorCount) };
     static constexpr EditorBox controls[ControlCount]={
         {180,184,50,30},{230,184,50,30},{130,184,50,30},{80,184,50,30},{30,184,50,30},{280,184,50,30},
         {787,144,38,27},{830,144,38,27},
         {625,420,64,32},{697,420,70,32},{777,420,91,32},
         {627,541,75,34},{707,541,75,34},{787,541,75,34},
-        {615,78,114,34},{124,644,97,36},{24,644,94,36},{634,644,102,36},{747,644,129,36},
+        {615,78,114,34},{24,644,114,36},{747,644,129,36},
         {627,480,75,34},{707,480,75,34},{787,480,75,34},{743,78,133,34},{248,147,35,31},{290,147,35,31},
         HudControls::box(HudControls::Items),HudControls::box(HudControls::Appearance),{208,148,28,29},
-        {533,541,90,34}
+        {533,541,90,34},HudControls::box(HudControls::KeepVisible)
     };
     static_assert(_countof(controls)==ControlCount);
     bool open=false,frame=true,styling=false;
@@ -134,10 +134,14 @@ struct SensorEditor {
         for(int j=0;j<available();++j)if(key(j)>=FrameCount)result|=bit(id(j));
         return result;
     }
-    void begin(const SensorPrefs& p){*this=SensorEditor{};draft=p;layout=DeviceRows(p.order,p.columns);open=true;frame=!p.frames.empty()||p.order.empty();rebuild();}
+    void begin(const SensorPrefs& p){
+        *this=SensorEditor{};draft=p;layout=DeviceRows(p.order,p.columns);
+        open=true;frame=!p.frames.empty()||p.order.empty();rebuild();align();
+    }
     bool changed(const SensorPrefs& p)const{
         return draft.frames!=p.frames||draft.order!=p.order||draft.enabled!=p.enabled||
-            draft.spacing!=p.spacing||draft.columns!=p.columns||draft.style!=p.style||draft.singleRow!=p.singleRow;
+            draft.spacing!=p.spacing||draft.columns!=p.columns||draft.style!=p.style||draft.singleRow!=p.singleRow||
+            draft.hudVisible!=p.hudVisible||draft.windowSkin!=p.windowSkin||draft.keepOverlay!=p.keepOverlay||draft.oledShift!=p.oledShift;
     }
     int hwTop() const{return draft.frames.empty()?191:182+draft.frameRows()*37+8;}
     int rowStep()const{return 27+draft.spacing*4;}
@@ -173,9 +177,76 @@ struct SensorEditor {
     int firstRow()const{return first<layout.count()?layout.rowOf[first]:0;}
     int lastRow()const{return std::max(0,layout.rows-hwRows());}
     int shownRows()const{return draft.hasHardware()?std::min(hwRows(),layout.rows-firstRow()):0;}
-    int shown()const{return draft.hasHardware()?layout.begin[firstRow()+shownRows()]-first:0;}
+    int shown()const{
+        if(!draft.hasHardware())return 0;
+        return draft.singleRow?layout.count():layout.begin[firstRow()+shownRows()]-first;
+    }
+    // One horizontal viewport, with complete fields and a device caption
+    // even when the first visible reading is in the middle of a group.
+    struct Strip {
+        int start=0,end=0,count=0;
+        EditorBox bar{},cells[Limit-Right]{};
+        bool overflow()const{return start>0||end<count;}
+        EditorBox box(int id)const{return id>=Right&&id<Limit?cells[id-Right]:EditorBox{};}
+    } strip;
+    int stripSlot(int index)const{
+        int n=int(draft.frames.size());
+        return index<n?Right+index:HardwareRight+index-n;
+    }
+    SensorPrefs stripPage()const{
+        SensorPrefs p=draft;
+        int n=int(p.frames.size());
+        p.frames.assign(draft.frames.begin()+std::min(n,strip.start),draft.frames.begin()+std::min(n,strip.end));
+        p.order.assign(layout.items.begin()+std::max(0,strip.start-n),layout.items.begin()+std::max(0,strip.end-n));
+        return p;
+    }
+    void layoutStrip(int delta=0){
+        first=0;
+        const int n=int(draft.frames.size()),total=n+(draft.hasHardware()?layout.count():0);
+        if(!total){strip={};return;}
+        const int wanted=(frame?0:n)+active;
+        const auto& g=draft.geometry();
+        const int cap=480*13/draft.style.size;
+        int begin=std::clamp(strip.start+delta,0,total-1);
+        if(!delta&&wanted<begin)begin=wanted;
+        auto measure=[&](int i,int start){
+            bool chip=i>=n&&(i==start||i==n||deviceOf(layout.items[i-n-1])!=deviceOf(layout.items[i-n]));
+            int key=i<n?int(draft.frames[i]):FrameCount+int(layout.items[i-n]);
+            return draft.stripCellWidth(key)+(chip?g.device+g.inset:0);
+        };
+        auto endAt=[&](int start){
+            int width=2*g.pad,i=start;
+            for(;i<total;++i){
+                int advance=measure(i,start);
+                if(i>start&&width+advance>cap)break;
+                width+=advance;
+            }
+            return i;
+        };
+        int end=endAt(begin);
+        if(!delta&&wanted<total)
+            while(end<=wanted&&begin<wanted)end=endAt(++begin);
+        if(end==total)while(begin>0&&endAt(begin-1)==total)--begin;
+        if(delta&&(wanted<begin||wanted>=end)){
+            int next=std::clamp(wanted,begin,end-1);
+            frame=next<n;
+            active=frame?next:next-n;
+        }
+        strip={};strip.start=begin;strip.end=end;strip.count=total;
+        auto page=stripPage();
+        int w=MulDiv(page.hudWidth(),page.style.size,13),h=MulDiv(page.hudHeight(),page.style.size,13);
+        strip.bar={614-w/2,268-h/2,w,h};
+        int j=begin,x0=strip.bar.x;
+        page.stripLayout([&](int,int x,int width,bool){
+            int x1=j+1==end?strip.bar.x+w:strip.bar.x+MulDiv(x+width,page.style.size,13);
+            strip.cells[stripSlot(j++)-Right]={x0,strip.bar.y-3,x1-x0,h+6};
+            x0=x1;
+        });
+    }
     void align(){
         active=std::clamp(active,0,std::max(0,count()-1));
+        if(draft.singleRow){layoutStrip();return;}
+        strip={};
         int row=firstRow();
         if(!frame&&count()){
             int target=layout.rowOf[active];
@@ -214,6 +285,7 @@ struct SensorEditor {
         align();if(group==SelectedTab)rebuild();
     }
     void scroll(int rows){
+        if(draft.singleRow){layoutStrip(rows);hover=focus=-1;return;}
         if(!draft.hasHardware())return;
         first=layout.begin[std::clamp(firstRow()+rows,0,lastRow())];
         if(!frame)active=std::clamp(active,first,first+shown()-1);
@@ -222,18 +294,19 @@ struct SensorEditor {
     int slot()const{return !count()?-1:frame?Right+active:draft.enabled?HardwareRight+active-first:-1;}
     int pos(int i)const{return i>=HardwareRight?first+i-HardwareRight:i-Right;}
     bool enabled(int i) const {
+        if(draft.singleRow&&i>=Right)return strip.box(i).w>0;
         if(i>=HardwareRight)return i<HardwareRight+shown();
         if(i>=Right)return i<Right+int(draft.frames.size());
         if(i>=Left)return i<Left+available();
         switch(i){
         case PrevList:return offset>0;
         case NextList:return offset+available()<matched;
-        case PrevPage:return draft.hasHardware()&&first>0;
-        case NextPage:return draft.hasHardware()&&firstRow()<lastRow();
+        case PrevPage:return draft.singleRow?strip.start>0:draft.hasHardware()&&first>0;
+        case NextPage:return draft.singleRow?strip.end<strip.count:draft.hasHardware()&&firstRow()<lastRow();
         case Up:return slot()>=0&&active>0;
         case Down:return slot()>=0&&active+1<count();
         case Remove:return slot()>=0;
-        case Clear:return count()>0;
+        case ClearHardware:return !frame&&count()>0;
         case Hardware:return !draft.order.empty();
         case ClearSearch:return !query.empty();
         default:return i>=0&&i<ControlCount;
@@ -242,6 +315,7 @@ struct SensorEditor {
     static EditorBox field(){return {37,147,201,31};}
     EditorBox box(int i)const{
         if(i==ScrollBar)return track;
+        if(draft.singleRow&&i>=Right)return strip.box(i);
         if(i>=HardwareRight){
             int pos=first+i-HardwareRight;
             if(pos>=layout.count())return {};
@@ -300,22 +374,23 @@ struct SensorEditor {
                 if(!frame)for(int j=0;j<layout.count();++j)
                     if(deviceOf(layout.items[j])==i){active=j;break;}
             }
-        }else if(i==PrevPage||i==NextPage)scroll(i==PrevPage?-hwRows():hwRows());
+        }else if(i==PrevPage||i==NextPage)scroll((i==PrevPage?-1:1)*(draft.singleRow?1:hwRows()));
         else if(i==PrevList||i==NextList)scrollList(i==PrevList?-Rows:Rows);
         else if(i==Up||i==Down)moveTo(active+(i==Up?-1:1));
         else if(i==Remove)toggle(frame?int(draft.frames[active]):FrameCount+int(layout.items[active]));
         else if(i>=Compact&&i<=Relaxed)draft.spacing=i-Compact;
         else if(i==Hardware)draft.enabled=!draft.enabled;
+        else if(i==KeepVisible)draft.keepOverlay=!draft.keepOverlay;
         else if(i==SingleRow)draft.singleRow=true;
         else if(i>=Two&&i<=Four){draft.singleRow=false;draft.columns=2+i-Two;}
         else if(i==Defaults){
             draft.frames=SensorPrefs{}.frames;draft.spacing=1;draft.singleRow=false;
             draft.order=SensorPrefs{}.order;draft.columns=3;frame=true;first=active=0;
-        }else if(i==Clear){
-            if(frame)draft.frames.clear();else{draft.order.clear();draft.enabled=false;}
+        }else if(i==ClearHardware){
+            draft.order.clear();draft.enabled=false;
             first=active=0;
         }
-        if((i>=Two&&i<=Four)||i==Clear||i==Defaults)
+        if((i>=Two&&i<=Four)||i==ClearHardware||i==Defaults)
             layout=DeviceRows(draft.order,draft.columns);
         align();rebuild();
         if(focus>=0&&!enabled(focus))focus=-1;

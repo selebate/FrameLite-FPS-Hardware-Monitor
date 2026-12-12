@@ -2,9 +2,10 @@
 // Included in namespace fl after EditorBox. Positions use device-independent
 // coordinates just like the other editor controls.
 struct HudControls {
-    enum { Items,Appearance,DefaultStyle,Hardware,Cancel,Apply,Anchor,
+    enum { Items,Appearance,DefaultStyle,Hardware,Back,Anchor,
            FirstTheme=Anchor+9,Smaller=FirstTheme+4,Larger,Digits,Labels,Plate,
-           Horizontal,Vertical,Inset,Size,Transparency,Compact,Regular,Relaxed,Grouped,SingleRow,Drag,Count };
+           Horizontal,Vertical,Inset,Size,Transparency,Compact,Regular,Relaxed,Grouped,SingleRow,
+           KeepVisible,OledShift,Drag,Count };
     struct Theme {const wchar_t *zh,*en;COLORREF value,label,background;};
     static constexpr Theme themes[]={
         {L"雾银",L"Silver",RGB(245,249,252),RGB(178,201,214),RGB(13,23,34)},
@@ -26,8 +27,7 @@ struct HudControls {
         case Appearance:return {276,75,153,34};
         case DefaultStyle:return {615,78,114,34};
         case Hardware:return {743,78,133,34};
-        case Cancel:return {634,644,102,36};
-        case Apply:return {747,644,129,36};
+        case Back:return {747,644,129,36};
         case Smaller:return {570,298,31,30};
         case Larger:return {827,298,31,30};
         case Size:return {606,298,207,30};
@@ -35,6 +35,8 @@ struct HudControls {
         case Transparency:return {565,563,295,30};
         case Compact:case Regular:case Relaxed:return {348+62*(id-Compact),123,60,31};
         case Grouped:case SingleRow:return {27+114*(id-Grouped),123,112,31};
+        case KeepVisible:return {443,78,161,34};
+        case OledShift:return {24,640,182,40};
         case Drag:return scene;
         default:return {};
         }
@@ -121,6 +123,10 @@ struct HudControls {
         }else if(i>=FirstTheme&&i<Smaller){
             auto& t=themes[i-FirstTheme];s.value=t.value;s.label=t.label;s.background=t.background;
         }else if(i==Smaller||i==Larger)s.size=std::clamp(s.size+(i==Larger?1:-1),10,24);
-        else if(i==DefaultStyle)s=HudStyle{};
+        else if(i==DefaultStyle){
+            auto skin=s.skin;
+            s=HudStyle{};
+            s.skin=skin; // the global skin is independent of layout and colors
+        }
     }
 };

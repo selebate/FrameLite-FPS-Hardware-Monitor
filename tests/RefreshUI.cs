@@ -1,4 +1,4 @@
-// End-to-end test for build\refresh-bench.exe --refresh-test only.
+// End-to-end test for build\refresh-bench.exe and its cloaked language fixtures.
 // The benchmark cloaks its own window and uses build\refresh-test.ini.
 using System;
 using System.Diagnostics;
@@ -23,6 +23,7 @@ internal static class RefreshUI
     private static Size size;
 
     private delegate bool Visitor(IntPtr window, IntPtr context);
+    [DllImport("kernel32.dll")] private static extern ushort GetUserDefaultUILanguage();
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -85,13 +86,13 @@ internal static class RefreshUI
             Thread.Sleep(25);
         }
     }
-    private static void Run(Action test)
+    private static void Run(string args, Action test)
     {
         string exe = Path.Combine(Build, "refresh-bench.exe");
         Check(Path.GetFileName(Build).Equals("build", StringComparison.OrdinalIgnoreCase) && File.Exists(exe),
               "Place the test and refresh-bench.exe together in build.");
         panel = IntPtr.Zero;
-        using (bench = Process.Start(new ProcessStartInfo(exe, "--refresh-test") {
+        using (bench = Process.Start(new ProcessStartInfo(exe, args) {
             WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true
         }))
         {
@@ -207,7 +208,6 @@ internal static class RefreshUI
             AbortIfHung, 2000, out result) != IntPtr.Zero, "Cannot read window title");
         Check(title.ToString()=="FrameLite · "+(english?"Game FPS & Hardware Monitor":"游戏帧率与硬件监控"),
             "Unexpected language or title: "+title);
-        Check(File.ReadAllText(Ini).Contains(english?"Language=en":"Language=zh-CN"),"Language not saved");
     }
     private static void Capture(bool editor, bool english=false)
     {
@@ -255,6 +255,7 @@ internal static class RefreshUI
         Click(574, 569); Fields("250", "3000");
         Save(250, 3000);
         string saved = File.ReadAllText(Ini);
+        Check(!saved.Contains("Language="), "A retired language preference was saved");
         Open(); Fields("250", "3000");
         foreach (var value in new string[] { "99", "60001", "" })
         {
@@ -279,29 +280,28 @@ internal static class RefreshUI
         Click(809, 329); Fields("1000", "3000"); // window length is independent
         Set(Frame, "375"); Set(Hardware, "1750");
         Fields("375", "1750");
-        Click(550, 30); CheckLanguage(true); Fields("375", "1750");
-        Check(File.ReadAllText(Ini)==saved.Replace("Language=zh-CN","Language=en"),
-            "Language switch saved a draft interval or capture window");
+        Check(File.ReadAllText(Ini)==saved, "Editing a draft changed the saved settings");
         Save(375, 1750);
         Check(File.ReadAllText(Ini).Contains("PeriodIndex=2"), "300-second window not applied");
         Console.WriteLine("Presets, invalid inputs, cancel and custom 375/1750 ms passed.");
     }
-    private static void SecondRun()
+    private static void CapturePages(bool english)
     {
-        CheckLanguage(true);
-        Capture(false,true);
+        CheckLanguage(english);
+        Capture(false,english);
         // Provide valid intervals with Auto CSV off. The manual export
         // button is enabled in both screenshots without attaching to a game.
         IntPtr sample;
         Check(SendMessageTimeoutW(panel,0x8000+17,new IntPtr(11),IntPtr.Zero,AbortIfHung,3000,out sample)!=IntPtr.Zero &&
               sample.ToInt64()==1,"Could not prepare the manual export example");
         Open(); Fields("375", "1750");
-        Capture(true,true);
-        Click(550,30); CheckLanguage(false); Fields("375","1750");
+        Capture(true,english);
         Click(693,667); Closed();
-        Capture(false);
+    }
+    private static void RestoreDefaults()
+    {
+        CapturePages(false);
         Open(); Fields("375", "1750");
-        Capture(true);
         Click(804, 403); Fields("1000", "1000");
         Click(707, 329); Fields("1000", "1000");
         Save(0, 1000);
@@ -309,7 +309,7 @@ internal static class RefreshUI
         Open(); Fields("1000", "1000");
         Click(693, 667); Closed();
         Console.WriteLine("Restart, both rendered fields and restore defaults 0/1000 passed.");
-        Console.WriteLine("Chinese/English titles, immediate switch, live fields, draft isolation and language persistence passed.");
+        Console.WriteLine("Windows display language, retired INI override, Chinese/English titles, live fields and draft isolation passed.");
         int id=bench.Id;
         IntPtr result;
         Check(SendMessageTimeoutW(panel,0x8000+17,new IntPtr(9),IntPtr.Zero,AbortIfHung,3000,out result)!=IntPtr.Zero,
@@ -326,9 +326,15 @@ internal static class RefreshUI
             SetProcessDpiAwarenessContext(new IntPtr(-4));
             byte[] previous = File.Exists(Ini) ? File.ReadAllBytes(Ini) : null;
             try {
-                File.WriteAllText(Ini, "[Interface]\r\nLanguage=zh-CN\r\n", Encoding.ASCII);
-                Run(FirstRun);
-                Run(SecondRun);
+                // Set a conflicting legacy preference and check the real system path.
+                bool english = (GetUserDefaultUILanguage() & 0x03ff) != 0x04;
+                string legacy = "[Interface]\r\nLanguage=" + (english ? "zh-CN" : "en") + "\r\n";
+                File.WriteAllText(Ini, legacy, Encoding.ASCII);
+                Run("--refresh-test", delegate { CheckLanguage(english); });
+                Check(File.ReadAllText(Ini)==legacy,"Language detection rewrote the profile at launch");
+                Run("--refresh-test-zh", FirstRun);
+                Run("--refresh-test-en", delegate { CapturePages(true); });
+                Run("--refresh-test-zh", RestoreDefaults);
             }
             finally { if(previous==null) File.Delete(Ini); else File.WriteAllBytes(Ini,previous); }
             return 0;

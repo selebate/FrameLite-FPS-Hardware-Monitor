@@ -1,10 +1,17 @@
 #pragma once
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <cwchar>
 #include <string_view>
 
 namespace fl {
+struct GameWindow {
+    DWORD pid=0;
+    HWND hwnd=nullptr;
+    explicit operator bool() const noexcept {return pid!=0 && hwnd!=nullptr;}
+};
+
 namespace target_detail {
 
 using Name = std::wstring_view;
@@ -67,14 +74,19 @@ inline bool excludedImage(Name image) noexcept {
 
 enum class Kind { Excluded, Engine, Ordinary, Unknown };
 
-inline Kind classify(Name cls, Name path) noexcept {
+enum class Scope { Foreground, Startup };
+
+inline Kind classify(Name cls, Name path, Scope scope=Scope::Foreground) noexcept {
     const Name image = imageBase(path);
     if (excludedWindow(cls) || excludedImage(image)) return Kind::Excluded;
     static constexpr Name engines[] = {
-        L"UnityWndClass", L"UnrealWindow", L"SDL_app", L"SDLWindowClass", L"GLFW30",
-        L"LWJGL", L"Godot", L"Valve001", L"grcWindow", L"CryENGINE"
+        L"UnityWndClass", L"UnrealWindow", L"Godot", L"Valve001",
+        L"grcWindow", L"sgaWindowClass", L"CryENGINE"
     };
-    if (listed(cls, engines) || ends(image, L"-Win64-Shipping") || ends(image, L"-Win32-Shipping"))
+    // A general graphics toolkit alone is too weak for background discovery.
+    static constexpr Name toolkits[] = {L"SDL_app", L"SDLWindowClass", L"GLFW30", L"LWJGL"};
+    if (listed(cls, engines) || ends(image, L"-Win64-Shipping") || ends(image, L"-Win32-Shipping") ||
+        (scope==Scope::Foreground && listed(cls, toolkits)))
         return Kind::Engine;
     return image.empty() ? Kind::Unknown : Kind::Ordinary;
 }
@@ -91,33 +103,96 @@ inline bool candidate(Kind kind, LONG width, LONG height, DWORD style) noexcept 
     return kind == Kind::Ordinary || (style & WS_POPUP) || (longer >= 600 && shorter >= 320);
 }
 
+inline bool startupSurface(LONG width, LONG height, DWORD style, DWORD extended) noexcept {
+    if (!(style & WS_VISIBLE) || (style & (WS_CHILD|WS_MINIMIZE)) ||
+        (extended & (WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE))) return false;
+    return (width>=640 && height>=360) || (width>=360 && height>=640);
+}
+
+// One process can own several render windows. Different qualifying processes
+// leave the decision to normal foreground detection or explicit selection.
+struct StartupScan {
+    GameWindow best;
+    LONGLONG area=0;
+    unsigned visited=0,inspected=0;
+    bool consider(GameWindow candidate, LONG width, LONG height) noexcept {
+        if (best && best.pid!=candidate.pid) {
+            best={};
+            return false;
+        }
+        auto size=LONGLONG(width)*height;
+        if (size>area) {best=candidate;area=size;}
+        return true;
+    }
+};
+
 } // namespace target_detail
 
-// This only screens candidates. The caller supplies its current foreground
-// window and must confirm sustained presentation independently before attaching.
+// This only screens candidates. The caller must confirm sustained presentation
+// independently before attaching to a startup or foreground candidate.
 class GameTarget {
     using Kind = target_detail::Kind;
+    using Scope = target_detail::Scope;
     DWORD pid_ = 0;
     HWND hwnd_ = nullptr;
     ULONGLONG expires_ = 0;
     Kind cached_ = Kind::Excluded;
 
-    static Kind identify(DWORD pid, HWND hwnd) noexcept {
+    static Kind identify(DWORD pid, HWND hwnd, Scope scope=Scope::Foreground) noexcept {
         wchar_t cls[256]{};
-        GetClassNameW(hwnd, cls, _countof(cls));
+        if (!GetClassNameW(hwnd, cls, _countof(cls)) && scope==Scope::Startup) return Kind::Excluded;
         if (target_detail::excludedWindow(cls)) return Kind::Excluded;
         // Query only the OS image name. No VM-read access, file reads, module
         // snapshots, RTSS data or driver privileges are needed for this filter.
         HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (!process) return target_detail::classify(cls, {});
+        if (!process) return target_detail::classify(cls, {}, scope);
         wchar_t path[2048];
         DWORD count = _countof(path);
         const BOOL ok = QueryFullProcessImageNameW(process, 0, path, &count);
         CloseHandle(process);
-        return target_detail::classify(cls, ok ? target_detail::Name(path, count) : target_detail::Name{});
+        return target_detail::classify(cls, ok ? target_detail::Name(path, count) : target_detail::Name{}, scope);
+    }
+
+    static bool startupBounds(GameWindow game, RECT& client) noexcept {
+        if (!game || game.pid==GetCurrentProcessId() || !IsWindowVisible(game.hwnd) ||
+            IsIconic(game.hwnd) || !GetClientRect(game.hwnd, &client)) return false;
+        const auto style=DWORD(GetWindowLongPtrW(game.hwnd, GWL_STYLE));
+        const auto extended=DWORD(GetWindowLongPtrW(game.hwnd, GWL_EXSTYLE));
+        return target_detail::startupSurface(client.right, client.bottom, style, extended);
+    }
+    static bool startupEngine(GameWindow game) noexcept {
+        DWORD cloaked=0;
+        if (FAILED(DwmGetWindowAttribute(game.hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || cloaked)
+            return false;
+        return identify(game.pid,game.hwnd,Scope::Startup)==Kind::Engine;
+    }
+    static BOOL CALLBACK visitStartup(HWND hwnd, LPARAM context) noexcept {
+        auto& scan=*reinterpret_cast<target_detail::StartupScan*>(context);
+        // Abort an incomplete scan rather than claiming a unique game.
+        if (++scan.visited>4096) return FALSE;
+        GameWindow game{0,hwnd};
+        RECT client{};
+        if (!GetWindowThreadProcessId(hwnd,&game.pid) || !startupBounds(game,client)) return TRUE;
+        if (++scan.inspected>128) return FALSE;
+        if (!startupEngine(game)) return TRUE;
+        return scan.consider(game,client.right,client.bottom);
     }
 
 public:
+    // One bounded pass when FrameLite opens. Subsequent checks validate just
+    // this HWND/PID pair, without disturbing the foreground identity cache.
+    static GameWindow startupGame() noexcept {
+        target_detail::StartupScan scan;
+        if (!EnumWindows(visitStartup,reinterpret_cast<LPARAM>(&scan))) return {};
+        return scan.best;
+    }
+    static bool validStartup(GameWindow game) noexcept {
+        DWORD owner=0;
+        RECT client{};
+        return game && GetWindowThreadProcessId(game.hwnd,&owner) && owner==game.pid &&
+               startupBounds(game,client) && startupEngine(game);
+    }
+
     // For a hardware-only overlay there is no frame stream to confirm an
     // arbitrary window. Only known engine windows are automatic candidates.
     bool engineWindow(DWORD pid,HWND hwnd) noexcept {

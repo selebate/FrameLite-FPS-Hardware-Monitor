@@ -104,9 +104,49 @@ static void scrollBar(const SensorPrefs& p){
     check(!e.thumb().h&&e.hit(b.x,b.y)==E::Left&&!e.dragScrollBar(500),"short catalogue has no scroll bar");
 }
 
+// Re-walk the game HUD fields for the preview slice. A hit cell includes
+// any device badge before that field and the outer padding at either end.
+static void checkStrip(const E& e){
+    const auto& s=e.strip;
+    const auto p=e.stripPage();
+    const int frames=int(e.draft.frames.size());
+    check(s.count==frames+(e.draft.hasHardware()?e.layout.count():0)&&
+          s.start>=0&&s.start<=s.end&&s.end<=s.count,"strip viewport range");
+    check(e.enabled(E::PrevPage)==(s.start>0)&&e.enabled(E::NextPage)==(s.end<s.count),"strip arrows");
+    check(p.singleRow&&p.style==e.draft.style&&p.spacing==e.draft.spacing,"strip preview inherits style");
+    auto scale=[&](int n){return MulDiv(n,p.style.size,13);};
+    auto b=s.bar;
+    check(b.w==scale(p.hudWidth())&&b.h==scale(p.hudHeight())&&b.w<=480,"strip follows game HUD size");
+    int i=s.start,left=b.x;
+    p.stripLayout([&](int key,int x,int width,bool chip){
+        check(i<s.end,"no extra strip cells");
+        int id=e.stripSlot(i);
+        int expected=i<frames?int(e.draft.frames[i]):FrameCount+int(e.layout.items[i-frames]);
+        check(key==expected&&e.keyAt(id)==expected&&e.pos(id)==(i<frames?i:i-frames),"strip display order");
+        check(chip==(i>=frames&&(i==s.start||i==frames||
+               deviceOf(e.layout.items[i-frames])!=deviceOf(e.layout.items[i-frames-1]))),"strip badge at device boundary");
+        auto cell=e.box(id);
+        int end=i+1==s.end?b.x+b.w:b.x+scale(x+width);
+        check(cell.x==left&&cell.x+cell.w==end&&cell.w>0&&cell.y<=b.y&&
+              cell.y+cell.h>=b.y+b.h,"whole strip field is selectable");
+        check(e.hit(cell.x,cell.y)==id&&e.hit(end-1,cell.y+cell.h-1)==id,"strip hit edges");
+        left=end;++i;
+    });
+    check(i==s.end&&left==b.x+b.w,"strip contains exactly the displayed fields");
+    if(s.count)check(s.start<s.end&&e.hit(b.x-1,b.y)<0&&e.hit(b.x+b.w,b.y)<0,"strip excludes outer margins");
+    else check(!p.hasOverlay()&&!s.overflow()&&!b.w&&!b.h,"empty strip");
+    for(int id=E::Right;id<E::Limit;++id){
+        int index=id<E::HardwareRight?id-E::Right:frames+id-E::HardwareRight;
+        bool valid=(id>=E::HardwareRight||index<frames)&&index>=s.start&&index<s.end;
+        check(e.enabled(id)==valid&&(e.box(id).w>0)==valid,"only visible strip fields accept focus");
+    }
+}
 // Validate both ends of each hit rectangle, including the final partially
 // populated row. Moving to a new column count must not leave a stale slot.
 static void checkSlots(const E& e) {
+    if(e.slot()>=0)check(e.enabled(e.slot())&&e.pos(e.slot())==e.active,"selected preview slot");
+    if(e.draft.singleRow){checkStrip(e);return;}
+    check(!e.strip.count&&!e.strip.bar.w,"grouped preview drops strip geometry");
     const int n=int(e.draft.frames.size());
     for(int j=0;j<n+e.shown();++j) {
         const bool frame=j<n;
@@ -116,7 +156,6 @@ static void checkSlots(const E& e) {
         check(e.hit(b.x,b.y)==slot&&e.hit(b.x+b.w-1,b.y+b.h-1)==slot,"preview hit test");
         check(e.pos(slot)==(frame?j:e.first+j-n),"preview index");
     }
-    if(e.slot()>=0)check(e.enabled(e.slot())&&e.pos(e.slot())==e.active,"selected preview slot");
 }
 
 static void frameChoices(const SensorPrefs& p) {
@@ -127,7 +166,11 @@ static void frameChoices(const SensorPrefs& p) {
     checkSlots(e);
     e.change(e.FramesTab);
     check(e.available()==FrameCount&&e.preview()==0,"disabled hardware not polled on frame page");
-    e.change(e.Clear);
+    check(!e.enabled(E::ClearHardware)&&e.hit(80,661)<0&&e.hit(175,661)<0&&e.hit(690,661)<0,
+          "no bulk frame clear or obsolete footer actions");
+    e.change(E::ClearHardware);
+    check(!e.changed(p)&&e.hit(806,661)==E::Back,"frame selection ignores hardware clear and can return to overview");
+    for(auto f:p.frames)e.change(E::Left+int(f));
     check(!e.draft.hasOverlay()&&e.count()==0&&e.draft.order==p.order,"all FPS off, hardware retained");
     auto zero=SensorPrefs::decode(e.draft.encode());
     check(zero.frames.empty()&&!zero.enabled&&!zero.hudWidth()&&!zero.hudHeight(),"empty frame set survives load");
@@ -185,14 +228,15 @@ static void catalogue(const SensorPrefs& p) {
     e.change(e.Hardware);
     check(!e.draft.hasHardware()&&!e.shown()&&e.draft.order==sensors,"master switch preserves hidden choices");
     e.begin(p);
-    check(!e.changed(p)&&e.query.empty()&&e.group==E::AllTab,"cancel restores original preferences");
+    check(!e.changed(p)&&e.query.empty()&&e.group==E::AllTab,"reopening resets transient search and selection");
 }
 
 static SensorPrefs allHardware(const SensorPrefs& p) {
     E e;e.begin(p);
     e.change(e.CpuTab);
-    e.change(e.Clear);
-    check(e.enabled(e.Enable)&&!e.count()&&!e.enabled(e.Hardware)&&!e.enabled(e.Clear),"can save frame-only display");
+    check(e.hit(80,661)==E::ClearHardware,"hardware-only clear is available from a hardware category");
+    e.change(e.ClearHardware);
+    check(e.enabled(e.Back)&&!e.count()&&!e.enabled(e.Hardware)&&!e.enabled(e.ClearHardware),"frame-only display");
     check(e.draft.frames==p.frames&&!e.draft.enabled,"clear hardware keeps frame order");
     for(int group:{E::CpuTab,E::RamTab,E::GpuTab}){
         e.change(group);
@@ -254,12 +298,13 @@ static void stripEditor(){
     e.change(E::SingleRow);
     auto& strip=e.draft;
     check(e.changed(p)&&strip.singleRow&&strip.columns==4&&strip.order==p.order&&strip.frames==p.frames,
-          "single row retains the editing grid and selected metrics");
+          "single row preserves the column preference and selected metrics");
     checkSlots(e);
     C& c=e.appearance;
     check(c.hit(strip,84,137)==C::Grouped&&c.hit(strip,196,137)==C::SingleRow,"appearance layout hit targets");
     for(int size:{10,13,14,24})for(int spacing=0;spacing<3;++spacing){
-        strip.style.size=size;strip.spacing=spacing;
+        strip.style.size=size;e.change(E::Compact+spacing);
+        checkSlots(e);
         auto bar=C::sample(strip);
         check(C::magnifiable(strip)&&bar.h>=12&&c.hit(strip,bar.x,bar.y)==C::Drag,"wide strip stays draggable");
         int width=MulDiv(strip.hudWidth(),strip.fitDpi(144,8192,8192),96);
@@ -271,8 +316,185 @@ static void stripEditor(){
     }
     e.change(E::Three);
     check(!strip.singleRow&&strip.columns==3,"column selection returns to grouped");
+    checkSlots(e);
     e.change(E::SingleRow);e.change(E::Defaults);
     check(!strip.singleRow&&strip.columns==3,"layout reset returns to grouped");
+}
+
+static void stripNavigation(){
+    SensorPrefs p;
+    p.singleRow=p.enabled=true;
+    p.frames={FrameMs,Fps01,FpsNow,Fps1,FpsAverage,LongestMs};
+    p.order.clear();
+    for(int i=SensorCount-1;i>=0;--i)p.order.push_back(SensorId(i));
+    constexpr int total=int(FrameCount)+int(SensorCount);
+    E e;
+    for(int size:{10,13,14,24})for(int spacing=0;spacing<3;++spacing){
+        p.style.size=size;p.spacing=spacing;
+        e.begin(p);
+        check(e.strip.count==total&&e.strip.overflow()&&e.strip.start==0,"full strip opens at first field");
+        for(int arrow:{E::NextPage,E::PrevPage}){
+            bool seen[total]{};
+            for(int step=0;;++step){
+                check(step<total,"strip arrows always progress");
+                checkSlots(e);
+                for(int i=e.strip.start;i<e.strip.end;++i)
+                    seen[e.keyAt(e.stripSlot(i))]=true;
+                if(!e.enabled(arrow))break;
+                auto b=e.box(arrow);
+                int old=e.strip.start;
+                e.change(e.hit(b.x+1,b.y+1));
+                check(e.strip.start==old+(arrow==E::NextPage?1:-1),"arrows pan one reading");
+            }
+            check(std::all_of(seen,seen+total,[](bool value){return value;}),"all 66 fields reachable in both directions");
+        }
+        check(!e.changed(p),"horizontal navigation preserves settings");
+    }
+    // Use the same selection and alignment path as the arrow keys.
+    for(int group:{E::FramesTab,E::GpuTab}){
+        e.change(group);
+        for(int i=0;i<e.count();++i){
+            e.active=i;e.align();
+            checkSlots(e);
+            check(e.keyAt(e.slot())==e.activeKey(),"keyboard selection pans into view");
+        }
+    }
+    e.scroll(-total);
+    check(e.frame&&e.strip.start==0&&!e.enabled(E::PrevPage),"wheel returns to first frame");
+    e.scroll(total);
+    check(!e.frame&&e.strip.end==total&&!e.enabled(E::NextPage),"wheel clamps to last sensor");
+    checkSlots(e);
+    e.focus=E::Back;
+    for(bool reverse:{false,true}){
+        int steps=0,visible=0;
+        do{
+            e.tab(reverse);
+            check(++steps<=E::Limit,"keyboard focus makes a full cycle");
+            if(e.focus>=E::Right){
+                auto b=e.box(e.focus);
+                check(e.hit(b.x,b.y)==e.focus,"keyboard skips offscreen fields");
+                ++visible;
+            }
+        }while(e.focus!=E::Back);
+        check(visible==e.strip.end-e.strip.start,"tab reaches every visible field once");
+    }
+    e.locate(FrameCount+int(CpuLoad));
+    e.change(E::SelectedTab);
+    e.moveTo(0);
+    check(e.draft.order.front()==EffectiveLast&&e.draft.order[RamUsed-1]==CpuLoad&&
+          e.keys[FrameCount]==FrameCount+int(EffectiveLast)&&e.activeKey()==FrameCount+int(CpuLoad),
+          "moving a CPU group keeps the selected reading and updates the catalogue");
+    checkSlots(e);
+    e.moveTo(0);
+    check(e.draft.order.front()==CpuLoad&&e.active==0,"reorder within device");
+    checkSlots(e);
+    e.locate(Fps1);e.moveTo(0);
+    check(e.draft.frames.front()==Fps1&&e.activeKey()==Fps1,"strip frame reorder follows selection");
+    checkSlots(e);
+    e.locate(FrameCount+int(VramTemp));
+    e.change(E::Four);
+    checkSlots(e);
+    e.change(E::SingleRow);
+    check(e.activeKey()==FrameCount+int(VramTemp),"layout changes preserve selection");
+    checkSlots(e);
+    e.change(E::Hardware);
+    check(!e.draft.enabled&&e.strip.count==FrameCount&&e.slot()<0,"paused sensors leave only FPS in strip");
+    checkSlots(e);
+    e.change(E::Hardware);
+    checkSlots(e);
+    auto frames=e.draft.frames;
+    e.change(E::ClearHardware);
+    check(e.draft.frames==frames&&e.draft.order.empty(),"hardware clear never removes frame metrics");
+    checkSlots(e);
+    e.change(E::FramesTab);
+    for(auto f:frames){e.change(E::Left+int(f));checkSlots(e);}
+    check(!e.draft.hasOverlay(),"strip can be emptied one frame metric at a time");
+    e.change(E::GpuTab);e.change(E::Left);
+    check(e.strip.count==1&&!e.strip.overflow()&&e.slot()==E::HardwareRight,"restart strip with one sensor");
+    checkSlots(e);
+    p.order={GpuLoad,CpuLoad,RamUsed,GpuTemp,CpuWatts,RamFree};
+    p.frames.clear();p.style.size=13;
+    e.begin(p);
+    e.change(E::SelectedTab);
+    check(e.key(1)==FrameCount+int(GpuTemp)&&e.key(3)==FrameCount+int(CpuWatts),"mixed order grouped in strip");
+    checkSlots(e);
+    e.scroll(total);
+    checkSlots(e);
+    check(!e.changed(p),"viewing a mixed strip does not rewrite the stored order");
+}
+
+static void appearanceSettings(){
+    using C=HudControls;
+    auto p=SensorPrefs::decode("[Hardware]\nEnabled=1\nOrder=gpu.power,cpu.temp\n"
+                               "[HUD]\nHudSize=14\nHudTransparency=36\nHudSingleRow=1\n"
+                               "[Interface]\nLanguage=en\n");
+    check(p.windowSkin==Skin::Classic&&p.style.skin==Skin::Classic&&!p.keepOverlay&&p.hudVisible,
+          "old profiles show the classic HUD and hide it on switch");
+    const auto original=p.encode();
+    E editor;
+    editor.begin(p);
+    auto b=C::box(C::KeepVisible);
+    check(C::KeepVisible<C::Drag&&!C::slider(C::KeepVisible)&&editor.enabled(E::KeepVisible)&&
+          b.w>0&&b.h>0&&b.x>=0&&b.y>=60&&b.x+b.w<=900&&b.y+b.h<=700,
+          "background HUD switch reachable on both tabs");
+    auto hits=[&](int x,int y){
+        return editor.hit(x,y)==E::KeepVisible&&editor.appearance.hit(p,x,y)==C::KeepVisible;
+    };
+    check(hits(530,94)&&hits(b.x,b.y)&&hits(b.x+b.w-1,b.y+b.h-1),"same switch target on both tabs");
+    check(editor.hit(210,650)!=E::KeepVisible&&editor.appearance.hit(p,369,650)<0,
+          "retired glass switches have no appearance actions");
+    check(editor.appearance.hit(p,176,659)==C::OledShift&&C::OledShift<C::Drag&&
+          !C::slider(C::OledShift),"OLED switch is clickable and reachable by keyboard");
+    editor.draft.oledShift=true;
+    check(editor.changed(p)&&SensorPrefs::decode(editor.draft.encode()).oledShift,"OLED edit is ready for immediate save");
+    editor.draft.oledShift=false;
+    editor.draft.hudVisible=false;
+    check(editor.changed(p)&&!SensorPrefs::decode(editor.draft.encode()).hudVisible,"HUD visibility saved independently");
+    editor.begin(p);
+    check(!editor.draft.oledShift&&!editor.changed(p)&&editor.appearance.hit(p,805,661)==C::Back,
+          "appearance reloads the supplied settings and provides a back button");
+    editor.change(E::KeepVisible);
+    check(editor.draft.keepOverlay&&editor.changed(p),"keep-visible edit detected");
+    auto encodedKeep=editor.draft.encode();
+    auto flag=encodedKeep.find("HudKeepVisible=1\r\n",encodedKeep.find("[HUD]"));
+    check(flag!=encodedKeep.npos&&flag<encodedKeep.find("\r\n[",encodedKeep.find("[HUD]")),
+          "keep-visible preference saved in HUD section");
+    editor.change(E::KeepVisible);
+    check(!editor.changed(p)&&editor.draft.encode()==original,"switch round trip preserves other settings");
+    for(auto invalid:{"","01","-1","2","true","1 "}){
+        std::string profile=std::string("[HUD]\nHudKeepVisible=")+invalid+"\n";
+        check(!SensorPrefs::decode(profile).keepOverlay,"invalid values cannot pin the HUD");
+    }
+    constexpr Skin skins[]={Skin::Classic,Skin::Glass,Skin::Midnight,Skin::Terracotta};
+    for(Skin window:skins)for(Skin overlay:skins){
+        editor.begin(p);
+        auto& draft=editor.draft;
+        draft.windowSkin=window;draft.style.skin=overlay;
+        const auto encoded=draft.encode();
+        auto loaded=SensorPrefs::decode(encoded);
+        check(loaded.windowSkin==window&&loaded.style.skin==overlay&&loaded.encode()==encoded,
+              "all 16 pairs of skins round trip independently");
+        auto restored=loaded.style;
+        C::choose(restored,C::DefaultStyle);
+        check(restored.skin==overlay,"resetting appearance preserves the selected skin");
+        editor.begin(loaded);
+        check(!editor.changed(loaded),"reopened skin options are clean");
+        editor.change(E::KeepVisible);
+        auto pinned=SensorPrefs::decode(editor.draft.encode());
+        check(pinned.keepOverlay&&pinned.windowSkin==window&&pinned.style.skin==overlay,
+              "keep-visible preference independent of both skins");
+        pinned.keepOverlay=false;
+        check(pinned.encode()==encoded,"switching HUD visibility leaves the skins and metrics intact");
+        loaded.windowSkin=loaded.style.skin=Skin::Classic;
+        check(loaded.encode()==original,"skins do not change other settings");
+    }
+    auto legacy=SensorPrefs::decode("[HUD]\nHudGlass=1\n[Interface]\nWindowGlass=1\n");
+    check(legacy.windowSkin==Skin::Glass&&legacy.style.skin==Skin::Glass,"old glass switches migrate");
+    for(auto invalid:{"","01","-1","4","true","1 "}){
+        auto bad=SensorPrefs::decode(std::string("[HUD]\nHudGlass=9\nHudSkin=")+invalid+
+                                     "\n[Interface]\nWindowGlass=10\nWindowSkin="+invalid+"\n");
+        check(bad.windowSkin==Skin::Classic&&bad.style.skin==Skin::Classic,"invalid skin IDs are ignored");
+    }
 }
 
 int main(int argc,char** argv) {
@@ -280,6 +502,8 @@ int main(int argc,char** argv) {
     check(!p.enabled && p.order.size()==6,"legacy defaults");
     chartScale();
     stripEditor();
+    stripNavigation();
+    appearanceSettings();
     bilingualMetrics(p);
     scrollBar(p);
     frameChoices(p);
@@ -343,7 +567,7 @@ int main(int argc,char** argv) {
     auto ram=hw.sample(bit(RamUsed)|bit(RamLoad));
     for(int i=0;i<SensorCount;++i)
         check(ram.data[i].valid()==(i==RamUsed||i==RamLoad),"selective sampling");
-    std::puts("Settings: bilingual labels, sources and search, 66-item catalogue, preview ranges, drag order, compact HUD, persistence and selected-only sampling passed.");
+    std::puts("Settings: bilingual search, 66-item catalogue and strip, preview bounds, drag order, independent skins, HUD visibility, hardware-only clear, persistence and selected-only sampling passed.");
     if(argc==2&&std::string_view(argv[1])=="--live"){
         hw.sample(allSensors);Sleep(1150);
         auto s=hw.sample(allSensors);

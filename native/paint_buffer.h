@@ -78,7 +78,7 @@ public:
         view.paint(reference.dc_,model,false);
         GdiFlush();
         RECT excluded[2]{};
-        for(int i=0;i<2;++i)if(edits[i]){
+        for(int i=0;i<2;++i)if(edits[i]&&IsWindowVisible(edits[i])){
             GetWindowRect(edits[i],&excluded[i]);
             MapWindowPoints(nullptr,GetParent(edits[i]),reinterpret_cast<POINT*>(&excluded[i]),2);
         }

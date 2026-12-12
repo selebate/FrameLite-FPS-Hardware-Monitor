@@ -5,7 +5,57 @@
 #include <string>
 
 using namespace fl;
+static void standbyCadence(){
+    using P=RefreshPrefs;
+    assert(P::pumpPeriod(250,true,false,false)==500);
+    assert(P::pumpPeriod(250,true,false,true)==360);
+    assert(P::pumpPeriod(250,true,true,false)==250);
+    assert(P::pumpPeriod(250,false,false,false)==250);
+    assert(P::pumpPeriod(100,false,false,false)==100);
+    for(unsigned requested:{250u,375u,1000u,4999u,5000u,5001u,60000u}){
+        P r{375,requested};
+        auto saved=r.encode();
+        assert(r.hardwarePeriod(true)==(std::max)(requested,5000u));
+        assert(r.hardwarePeriod(false)==requested);
+        assert(r.display()==375&&r.encode()==saved);
+    }
+    std::puts("Standby: 5 s preview floor, 500 ms idle poll, 360 ms candidate and unchanged capture/export intervals passed.");
+}
+static void adaptiveCapturePage(){
+    using R=RefreshPanel;
+    auto overlap=[](RateBox a,RateBox b){
+        return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+    };
+    for(int w:{600,667,869,870,900,1199,1200,1201,1557,2560}){
+        for(int h:{600,700,833,921,922,927,928,1143,1440}){
+            auto capture=R::card(0,w,h),refresh=R::card(1,w,h);
+            assert(!overlap(capture,refresh));
+            assert((capture.y==refresh.y)==(w>=1200));
+            assert(refresh.y+refresh.h<h-64);
+            auto help=R::box(R::Sources,w,h);
+            assert(help.x>=capture.x+44+240&&help.x+help.w==capture.x+capture.w-11);
+            assert(help.y>capture.y&&help.y+help.h<capture.y+R::heading(0,w,h));
+            RateBox all[R::RateControls+2]{};
+            for(int i=0;i<R::RateControls+2;++i){
+                bool edit=i>=R::RateControls;
+                auto b=all[i]=edit?R::field(i-R::RateControls,w,h):R::box(i,w,h);
+                assert(b.x>=0&&b.y>=60&&b.w>=52&&b.h>=30&&b.x+b.w<=w&&b.y+b.h<=h);
+                for(int j=0;j<i;++j)assert(!overlap(b,all[j]));
+                int expected=edit?-1:i;
+                assert(R::hit(b.x,b.y,w,h)==expected&&R::hit(b.x+b.w-1,b.y+b.h-1,w,h)==expected);
+                if(i==R::CancelRates||i==R::ApplyRates||i==R::ExportNow)continue;
+                auto card=edit||i<=R::ResetRates?refresh:capture;
+                assert(card.contains(b.x,b.y)&&card.contains(b.x+b.w-1,b.y+b.h-1));
+            }
+            for(int row=0;row<2;++row)
+                assert(R::field(row,w,h).y==R::box(row*6,w,h).y);
+        }
+    }
+    std::puts("Capture page: card reflow, preset and native edit alignment, hit testing and control bounds passed.");
+}
 int main(){
+    adaptiveCapturePage();
+    standbyCadence();
     const std::string old="[Hardware]\r\nEnabled=1\r\nColumns=3\r\n"
         "Order=gpu.usage,gpu.temp,gpu.power,gpu.memory,cpu.usage,ram.used,cpu.clock,gpu.clock,gpu.fan,cpu.power\r\n"
         "\r\n[Frames]\r\nShowNote=1\r\nMetrics=fps,low1,low01\r\n";
@@ -17,15 +67,12 @@ int main(){
     loadedExport.exportOnEnd=false;assert(loadedExport.encode()==initial.encode());
     assert(languageFor(0x0404)==Language::Chinese&&languageFor(0x0804)==Language::Chinese);
     assert(languageFor(0x0c04)==Language::Chinese&&languageFor(0x0409)==Language::English);
-    assert(languageFor(0x0411)==Language::English&&initial.language==defaultLanguage());
-    assert(SensorPrefs::decode(old+"Language=xx\n").language==defaultLanguage());
-    for(auto lang:{Language::English,Language::Chinese}){
-        auto copy=initial;copy.language=lang;
-        auto loaded=SensorPrefs::decode(copy.encode());
-        assert(loaded.language==lang&&loaded.encode()==copy.encode());
-        loaded.language=initial.language;
-        assert(loaded.encode()==initial.encode());
-    }
+    assert(languageFor(0x1004)==Language::Chinese&&languageFor(0x1404)==Language::Chinese);
+    assert(languageFor(0x0411)==Language::English&&languageFor(0x0407)==Language::English);
+    assert(defaultLanguage()==languageFor(GetUserDefaultUILanguage()));
+    assert(initial.encode().find("Language=")==std::string::npos);
+    for(auto value:{"zh-CN","en","xx"})
+        assert(SensorPrefs::decode(old+"[Interface]\r\nLanguage="+value+"\r\n").encode()==initial.encode());
     Notice message{L"显示 %lu ms · 采样 %lu ms",L"Display %lu ms · Sensors %lu ms",375,1750};
     setLanguage(Language::English);assert(message.text()==L"Display 375 ms · Sensors 1750 ms");
     setLanguage(Language::Chinese);assert(message.text()==L"显示 375 ms · 采样 1750 ms");
@@ -47,6 +94,8 @@ int main(){
     assert(!editor.changed(initial.refresh,0,1));
     assert(R::enabled(R::Stop,true)&&!R::enabled(R::Stop,false));
     assert(!R::enabled(R::PickSource,true)&&R::enabled(R::PickSource,false));
+    assert(R::enabled(R::Sources,true)&&R::enabled(R::Sources,false));
+    assert(R::hit(804,141)==R::Sources);
     for(int i=0;i<R::RateControls;++i){
         auto b=R::box(i);
         assert(b.x>=0&&b.y>=60&&b.w>0&&b.h>0&&b.x+b.w<=900&&b.y+b.h<=700);
