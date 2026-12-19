@@ -28,10 +28,10 @@ static void checkSpacing(){
         require(p.hudWidth()==0&&p.hudHeight()==0&&p.frameHeight()==0,"empty HUD has no padding");
         for(int i=0;i<FrameCount;++i){
             p.frames.push_back(FrameId(i));
-            int cols=i<4?i+1:3;
-            int pitch=s[3]+(i>=FrameMs?12:0);
+            int cols=i<4?i+1:i>=9?4:3;
+            int pitch=s[3]+(i>=NativeFps?24:i>=FrameMs?12:0);
             require(p.hudWidth()==2*s[0]+cols*pitch,"frame-only width including time units");
-            require(p.frameHeight()==2*s[0]+(i<4?1:2)*s[4]&&p.hudHeight()==p.frameHeight(),
+            require(p.frameHeight()==2*s[0]+((i+cols)/cols)*s[4]&&p.hudHeight()==p.frameHeight(),
                     "only occupied frame rows and padding");
         }
         p.frames={LongestMs};
@@ -377,7 +377,7 @@ static void checkOpticalCenters(){
         require(hud.render(m,p,dpi,true),"centered single row");
         p.stripLayout([&](int slot,int x,int w,bool device){
             if(device)check(x-g.device,g.pad,g.device,g.frameStep,true,false);
-            check(x,g.pad,w,g.frameStep,false,slot>=FrameMs);
+            check(x,g.pad,w,g.frameStep,false,milliseconds(slot));
         });
         p.singleRow=false;
         require(hud.render(m,p,dpi,true),"centered group rows");
@@ -426,7 +426,7 @@ static void checkStripGaps(){
         }
         require(caption>=start&&last>=first&&first-caption>=3&&first-caption<=28,
                 "strip captions and numbers stay close without touching");
-        if(slot>=FrameMs)require(unit<end&&unit-last>=3,"compact strip unit gap");
+        if(milliseconds(slot))require(unit<end&&unit-last>=3,"compact strip unit gap");
     });
 }
 
@@ -436,7 +436,9 @@ static void singleRowRendering(){
     Model m;
     auto& p=m.prefs;
     p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
-    const std::vector<FrameId> frames={Fps01,FrameMs,FpsAverage,FpsNow,LongestMs,Fps1};
+    const std::vector<FrameId> frames={Fps01,FrameMs,FpsAverage,FpsNow,LongestMs,Fps1,
+        NativeFps,DisplayFps,NativeMs,DisplayMs,ReflexGame,ReflexPc};
+    m.r.details={14.23,7.14,18.47,32.55};
     p.order={VramFreq,CpuFreq,RamUsed,VramTemp,Dimm4,EffectiveLast};
     const SensorId grouped[]={VramFreq,VramTemp,CpuFreq,EffectiveLast,RamUsed,Dimm4};
     m.r.game={248,248,164,132,4.03};m.r.average=239.2;m.r.worstMs=28.42;
@@ -473,7 +475,7 @@ static void singleRowRendering(){
             int w=layer.width(),h=layer.height();
             widths[mode]=w;
             const auto& g=p.geometry();
-            require(p.hudHeight()==2*g.pad+g.frameStep,"one line even with six FPS metrics and multiple devices");
+            require(p.hudHeight()==2*g.pad+g.frameStep,"one line even with twelve FPS metrics and multiple devices");
             // A fully transparent plate leaves just glyphs, no chip fill or rules.
             int edge=g.pad,groups=0;
             p.stripLayout([&](int slot,int x,int width,bool device){
@@ -495,11 +497,19 @@ static void singleRowRendering(){
             }
             p.columns=3;
             int last=-1;
-            auto nextValue=[&](bool missing){
+            auto nextValue=[&](bool missing,int metric=-1){
                 paint();
                 require(w==layer.width()&&h==layer.height(),"missing readings do not shift the configured strip");
                 int left=w,right=-1,top=h,bottom=-1;
-                for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                // Each pair of FPS and ms values shares one clock. A change
+                // updates both, so inspect the selected cell independently.
+                int from=0,to=w;
+                if(metric>=NativeFps){
+                    p.stripLayout([&](int slot,int x,int width,bool){
+                        if(slot==metric){from=MulDiv(x,dpi,96);to=MulDiv(x+width,dpi,96);}
+                    });
+                }
+                for(int y=0;y<h;++y)for(int x=from;x<to;++x){
                     int i=y*w+x;
                     if(!((base[i]^layer.pixels()[i])&0xff0000u))continue;
                     if(missing)require(!(layer.pixels()[i]&0xff0000u),"an unavailable sensor cannot show a replacement number");
@@ -519,9 +529,13 @@ static void singleRowRendering(){
                     case FpsAverage:m.r.average=104.8;break;
                     case FrameMs:m.r.game.meanMs=9.72;break;
                     case LongestMs:m.r.worstMs=67.95;break;
+                    case NativeFps:case NativeMs:m.r.details.nativeMs=21.28;break;
+                    case DisplayFps:case DisplayMs:m.r.details.displayMs=11.62;break;
+                    case ReflexGame:m.r.details.gameMs=27.4;break;
+                    case ReflexPc:m.r.details.pcMs=47.28;break;
                     default:require(false,"unexpected frame id");
                 }
-                nextValue(false);m.r=saved;
+                nextValue(false,id);m.r=saved;
             }
             if(p.enabled)for(auto id:grouped){
                 auto saved=m.samples.data[id];
@@ -541,7 +555,7 @@ static void singleRowRendering(){
     for(int width:{1280,3840,15360}){
         auto dpi=p.fitDpi(192,width,1080);
         require(hud.render(m,p,dpi,true)&&layer.width()<=width&&layer.height()==MulDiv(p.hudHeight(),dpi,96),
-                "full 66-metric sample renders after fitting to the viewport");
+                "full 72-metric sample renders after fitting to the viewport");
     }
 }
 

@@ -2,6 +2,7 @@
 #include "language.h"
 #include "refresh.h"
 #include "hud_style.h"
+#include "frame_options.h"
 #include <windows.h>
 #include <algorithm>
 #include <array>
@@ -21,7 +22,11 @@ enum SensorId {
     SensorCount
 };
 enum class Origin { None, Windows, NVML, AB, HWiNFO, WindowsEstimate, Energy, Pawn, NvApi };
-enum FrameId { FpsNow, Fps1, Fps01, FpsAverage, FrameMs, LongestMs, FrameCount };
+enum FrameId { FpsNow, Fps1, Fps01, FpsAverage, FrameMs, LongestMs,
+    NativeFps,NativeMs,DisplayFps,DisplayMs,ReflexGame,ReflexPc,FrameCount };
+inline constexpr bool milliseconds(int id){
+    return id==FrameMs||id==LongestMs||id==NativeMs||id==DisplayMs||id==ReflexGame||id==ReflexPc;
+}
 struct FrameDef {
     const char* key;
     const wchar_t *title, *label, *titleEn, *labelEn, *aliases;
@@ -32,7 +37,13 @@ constexpr FrameDef frameDefs[]={
     {"low01",L"0.1% Low",L"0.1% LOW",L"0.1% Low",L"0.1% Low",L"0.1% FPS"},
     {"avg",L"记录平均 FPS",L"记录平均 FPS",L"Average FPS",L"Avg FPS",L"Average frame rate 平均帧率"},
     {"ms",L"近期平均帧时间",L"帧时间 (ms)",L"Recent frame time",L"Frame",L"Average frame time 帧耗时"},
-    {"worst",L"窗口最长帧",L"最长帧 (ms)",L"Longest frame",L"Longest",L"Worst frame time frame time max 最大帧时间"}
+    {"worst",L"窗口最长帧",L"最长帧 (ms)",L"Longest frame",L"Longest",L"Worst frame time frame time max 最大帧时间"},
+    {"native.fps",L"原生渲染 FPS",L"原生 FPS",L"Native FPS",L"Native FPS",L"原生帧率 渲染帧率 render fps base fps PCL"},
+    {"native.ms",L"原生渲染帧时间",L"原生帧时",L"Native frame time",L"Native",L"原生帧时间 渲染时间 render ms base PCL"},
+    {"display.fps",L"生成后 FPS",L"输出 FPS",L"Displayed FPS",L"Output FPS",L"输出帧率 显示帧率 帧生成后帧率 插帧 DLSS FG display"},
+    {"display.ms",L"生成后帧时间",L"输出帧时",L"Displayed frame time",L"Output",L"输出帧时间 显示时间 帧生成 插帧 DLSS FG display ms"},
+    {"reflex.game",L"Reflex 游戏延迟",L"游戏延迟",L"Reflex game latency",L"Game lat.",L"Reflex latency 模拟 提交 FS2P CPU"},
+    {"reflex.pc",L"Reflex PC 延迟",L"PC 延迟",L"Reflex PC latency",L"PC lat.",L"Reflex latency 输入到显示 PC latency PCL"}
 };
 static_assert(_countof(frameDefs)==FrameCount);
 inline const wchar_t* frameName(FrameId id){const auto& f=frameDefs[id];return tr(f.title,f.titleEn);}
@@ -239,6 +250,10 @@ struct SensorPrefs {
     std::vector<SensorId> order={GpuLoad,GpuTemp,GpuWatts,VramUsed,CpuLoad,RamUsed};
     std::vector<FrameId> frames={FpsNow,Fps1,Fps01,FpsAverage};
     bool frameVisible(FrameId id) const {return std::find(frames.begin(),frames.end(),id)!=frames.end();}
+    FrameOptions frameOptions()const{
+        return {frameVisible(NativeFps)||frameVisible(NativeMs),frameVisible(DisplayFps)||frameVisible(DisplayMs),
+                frameVisible(ReflexGame),frameVisible(ReflexPc)};
+    }
     Mask mask() const {Mask result=0;for(auto id:order)result|=bit(id);return result;}
     int index(SensorId id) const {
         auto it=std::find(order.begin(),order.end(),id);
@@ -249,8 +264,8 @@ struct SensorPrefs {
         auto id=order[from];order.erase(order.begin()+from);order.insert(order.begin()+to,id);
     }
     int rows() const {return DeviceRows(order,columns).rows;}
-    int frameCols() const {return frames.size()>4?3:int(frames.size());}
-    int frameRows()const{return frames.empty()?0:frames.size()>4?2:1;}
+    int frameCols() const {return frames.size()>9?4:frames.size()>4?3:int(frames.size());}
+    int frameRows()const{return frames.empty()?0:(int(frames.size())+frameCols()-1)/frameCols();}
     int frameHeight()const{
         auto& g=geometry();
         return frames.empty()?0:2*g.pad+frameRows()*g.frameStep;
@@ -261,7 +276,7 @@ struct SensorPrefs {
     // temperature and a 5-digit clock need very different amounts of room.
     static int stripField(int slot){
         if(slot<FrameCount){
-            constexpr int widths[]={50,70,79,84,85,96};
+            constexpr int widths[]={50,70,79,84,85,96,85,99,89,99,101,94};
             static_assert(_countof(widths)==FrameCount);
             return widths[slot];
         }
@@ -310,7 +325,9 @@ struct SensorPrefs {
         if(!hasOverlay())return 0;
         if(singleRow)return stripLayout([](int,int,int,bool){});
         auto& g=geometry();
-        int pitch=g.framePitch+((frameVisible(FrameMs)||frameVisible(LongestMs))?12:0);
+        int pitch=g.framePitch;
+        if(frameOptions().any())pitch+=24;
+        else if(frameVisible(FrameMs)||frameVisible(LongestMs))pitch+=12;
         int hw=hasHardware()?DeviceRows(order,columns).columns*g.cell+g.device:0;
         return 2*g.pad+std::max(frameCols()*pitch,hw);
     }

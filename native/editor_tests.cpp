@@ -192,8 +192,8 @@ static void frameChoices(const SensorPrefs& p) {
 
 static void catalogue(const SensorPrefs& p) {
     E e;e.begin(p);
-    check(e.preview()==(bit(GpuLoad)|bit(GpuTemp)|bit(GpuWatts)|bit(VramUsed)|bit(GpuFreq)),
-          "all page samples only visible devices when hardware disabled");
+    check(e.preview()==0,
+          "frame-only first page never polls hardware when disabled");
     e.change(e.NextList);
     check(e.offset==E::Rows&&e.first==0,"left scroll independent");
     e.change(e.PrevList);
@@ -324,7 +324,7 @@ static void stripEditor(){
 static void stripNavigation(){
     SensorPrefs p;
     p.singleRow=p.enabled=true;
-    p.frames={FrameMs,Fps01,FpsNow,Fps1,FpsAverage,LongestMs};
+    p.frames={FrameMs,Fps01,FpsNow,Fps1,FpsAverage,LongestMs,NativeFps,NativeMs,DisplayFps,DisplayMs,ReflexGame,ReflexPc};
     p.order.clear();
     for(int i=SensorCount-1;i>=0;--i)p.order.push_back(SensorId(i));
     constexpr int total=int(FrameCount)+int(SensorCount);
@@ -346,7 +346,7 @@ static void stripNavigation(){
                 e.change(e.hit(b.x+1,b.y+1));
                 check(e.strip.start==old+(arrow==E::NextPage?1:-1),"arrows pan one reading");
             }
-            check(std::all_of(seen,seen+total,[](bool value){return value;}),"all 66 fields reachable in both directions");
+            check(std::all_of(seen,seen+total,[](bool value){return value;}),"all 72 fields reachable in both directions");
         }
         check(!e.changed(p),"horizontal navigation preserves settings");
     }
@@ -515,6 +515,20 @@ int main(int argc,char** argv) {
     check(old.hudWidth()==406&&old.hudHeight()==145,"three frame and ten hardware metrics");
     auto multi=SensorPrefs::decode("Metrics=low01,low01,missing,fps,ms\nShowNote=0\n");
     check(multi.frames==std::vector<FrameId>{Fps01,FpsNow,FrameMs}&&multi.encode().find("ShowNote=")==std::string::npos,"frame key validation");
+    check(!multi.frameOptions().any()&&multi.refresh.lowSeconds==1,"existing settings avoid extra event sources");
+    {
+        auto next=SensorPrefs::decode("Metrics=display.ms,reflex.pc,native.fps,reflex.game,native.ms,display.fps,display.ms,unknown\nLowSeconds=60\n");
+        check(next.frames==std::vector<FrameId>{DisplayMs,ReflexPc,NativeFps,ReflexGame,NativeMs,DisplayFps},
+              "new frame keys retain order and reject duplicates");
+        auto saved=SensorPrefs::decode(next.encode());
+        check(saved.frames==next.frames&&saved.refresh.lowSeconds==60,"new choices survive restart");
+        for(int i=NativeFps;i<FrameCount;++i){
+            next.frames={FrameId(i)};
+            auto o=next.frameOptions();
+            check(o.nativeRate==(i==NativeFps||i==NativeMs)&&o.displayRate==(i==DisplayFps||i==DisplayMs)&&
+                  o.gameLatency==(i==ReflexGame)&&o.pcLatency==(i==ReflexPc),"poll only the selected channel");
+        }
+    }
     {
         auto mixed=old;
         mixed.order={GpuLoad,CpuFreq,CpuWatts,CpuLoad,GpuTemp,GpuWatts,VramUsed,RamUsed,GpuFreq,FanSpeed};
@@ -567,7 +581,7 @@ int main(int argc,char** argv) {
     auto ram=hw.sample(bit(RamUsed)|bit(RamLoad));
     for(int i=0;i<SensorCount;++i)
         check(ram.data[i].valid()==(i==RamUsed||i==RamLoad),"selective sampling");
-    std::puts("Settings: bilingual search, 66-item catalogue and strip, preview bounds, drag order, independent skins, HUD visibility, hardware-only clear, persistence and selected-only sampling passed.");
+    std::puts("Settings: bilingual search, 72-item catalogue and strip, preview bounds, drag order, independent skins, HUD visibility, hardware-only clear, persistence and selected-only sampling passed.");
     if(argc==2&&std::string_view(argv[1])=="--live"){
         hw.sample(allSensors);Sleep(1150);
         auto s=hw.sample(allSensors);

@@ -8,11 +8,6 @@
 #include <atomic>
 
 namespace fl {
-struct Submission {
-    DWORD pid;
-    uint64_t chain,time;
-    bool gap;
-};
 inline uint64_t qpcNow(){
     LARGE_INTEGER v{};
     QueryPerformanceCounter(&v);
@@ -24,7 +19,7 @@ inline uint64_t qpcNow(){
 template<class Core> class BasicPresent {
     struct Demand {
         DWORD main=0, next=0;
-        bool display=false;
+        bool display=false,markers=false;
         bool contains(DWORD pid) const {return pid && (pid==main||pid==next);}
         bool empty() const {return !main&&!next;}
     };
@@ -59,6 +54,7 @@ template<class Core> class BasicPresent {
                 continue;
             }
             if(selected.main&&selected.next)trace.include(selected.next);
+            if(selected.markers)trace.markers(true);
             std::thread pump;
             ULONG exitCode=ERROR_SUCCESS;
             try {pump=std::thread([&]{exitCode=trace.process();});}
@@ -91,7 +87,7 @@ template<class Core> class BasicPresent {
                     if(flush)trace.flushFirstBatch();
                     continue;
                 }
-                std::lock_guard<std::mutex> guard(lock_);
+                std::unique_lock<std::mutex> guard(lock_);
                 unexpected=signal!=WAIT_OBJECT_0;
                 if(unexpected||quit_||wanted_.empty()||selected.display!=wanted_.display){
                     active_=nullptr;
@@ -99,7 +95,10 @@ template<class Core> class BasicPresent {
                 }
                 for(DWORD p:{wanted_.main,wanted_.next})if(p&&!selected.contains(p))trace.include(p);
                 for(DWORD p:{selected.main,selected.next})if(p&&!wanted_.contains(p))trace.exclude(p);
+                bool changeMarkers=selected.markers!=wanted_.markers;
                 selected=wanted_;
+                guard.unlock();
+                if(changeMarkers)trace.markers(selected.markers);
             }
             trace.stop();
             pump.join();
@@ -107,8 +106,8 @@ template<class Core> class BasicPresent {
                 std::lock_guard<std::mutex> guard(lock_);
                 if(quit_)return;
                 if(closingPid_){
-                    trace.drainAll([&](DWORD pid,uint64_t chain,uint64_t time,bool gap){
-                        if(pid==closingPid_ && time<=until_)tail_.push_back({pid,chain,time,gap});
+                    trace.drainAll([&](const Submission& item){
+                        if(item.pid==closingPid_&&item.time<=until_)tail_.push_back(item);
                     });
                     lost_=trace.lost();
                     closingPid_=0;
@@ -125,12 +124,12 @@ public:
         {std::lock_guard<std::mutex> guard(lock_);quit_=true;wanted_={};}
         SetEvent(change_);service_.join();
     }
-    void request(DWORD main,DWORD next,bool display){
+    void request(DWORD main,DWORD next,bool display,bool markers=false){
         std::lock_guard<std::mutex> guard(lock_);
         if(quit_)return;
         if(main==next)next=0;
-        if(wanted_.main==main&&wanted_.next==next&&wanted_.display==display)return;
-        wanted_={main,next,display};
+        if(wanted_.main==main&&wanted_.next==next&&wanted_.display==display&&wanted_.markers==markers)return;
+        wanted_={main,next,display,markers};
         if(wanted_.empty())error_=0;
         if(!change_){error_=ERROR_NOT_ENOUGH_MEMORY;return;}
         if(!service_.joinable()&&!wanted_.empty()){
@@ -166,10 +165,11 @@ public:
         if(active_&&full_==wanted_.display&&!wanted_.empty()){
             frequency=active_->frequency();
             generation=generation_;
-            active_->drainAll([&](DWORD pid,uint64_t chain,uint64_t time,bool gap){
-                if(wanted_.contains(pid))out.push_back({pid,chain,time,gap});
+            active_->drainAll([&](const Submission& item){
+                if(wanted_.contains(item.pid)||(item.kind==EventKind::LostMarkers&&wanted_.markers))
+                    out.push_back(item);
             });
-            if(!out.empty())drained_=true;
+            if(!drained_)for(const auto& item:out)if(item.kind==EventKind::Submit){drained_=true;break;}
         }
         return ERROR_SUCCESS;
     }
@@ -189,9 +189,10 @@ public:
         pid=process;cutoff_=cutoff;generation_=0;frames_.clear();seed.clear();breakPending_=false;
     }
     bool confirmed()const{return frames_.confirmed()&&!breakPending_;}
+    uint64_t chain()const{return frames_.primaryChain();}
     template<class F,class R>
     void accept(const Submission& s,uint64_t freq,uint64_t generation,F frame,R reset){
-        if(!pid||s.pid!=pid||s.time<cutoff_||!freq)return;
+        if(s.kind!=EventKind::Submit||!pid||s.pid!=pid||s.time<cutoff_||!freq)return;
         if(generation_!=generation){
             if(generation_)breakPending_=true;
             frames_=PresentFrames(freq);generation_=generation;

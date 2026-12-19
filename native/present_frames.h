@@ -89,6 +89,7 @@ public:
     }
 
     bool confirmed() const noexcept { return used_ && ready(chains_[0]); }
+    uint64_t primaryChain() const noexcept { return used_ ? chains_[0].id : 0; }
 
     // A lost event in a secondary window must not wipe the game's history.
     bool invalidate(uint64_t chain) noexcept {

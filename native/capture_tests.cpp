@@ -5,6 +5,13 @@
 #include <vector>
 using namespace fl;
 
+// A stalled logger consuming DXGI elsewhere must not block our session.
+static_assert(PMTraceSession::LiveMode & EVENT_TRACE_REAL_TIME_MODE);
+static_assert(PMTraceSession::LiveMode & EVENT_TRACE_INDEPENDENT_SESSION_MODE);
+static_assert(PMTraceSession::LiveMode & EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN);
+static_assert(!(PMTraceSession::LiveMode & (EVENT_TRACE_PRIVATE_LOGGER_MODE |
+                                          EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN)));
+
 // Emulate a blocked ProcessTrace, including its final delivery during Stop.
 struct TestCore {
     inline static std::atomic<int> sessions{0}, opens{0}, readers{0};
@@ -24,6 +31,8 @@ struct TestCore {
     }
     void include(DWORD){}
     void exclude(DWORD){}
+    inline static std::atomic<bool> marked{false};
+    void markers(bool enabled){marked=enabled;}
     void flushFirstBatch(){
         assert(GetTickCount64()-started>=160);
         ++flushes;
@@ -42,7 +51,7 @@ struct TestCore {
     void stop(){--sessions;SetEvent(done);}
     bool lost(){return false;}
     template<class F>void drainAll(F cb){
-        for(auto s:delivered)cb(s.pid,s.chain,s.time,s.gap);
+        for(auto s:delivered)cb(s);
         delivered.clear();
     }
     ~TestCore(){CloseHandle(done);}
@@ -119,6 +128,8 @@ static void earlyDelivery(){
 
 static void recoverOrphan(){
     TraceIdentity local(4),other(5);
+    TraceIdentity screen(4,true);
+    assert(local.name!=screen.name&&!IsEqualGUID(local.guid,screen.guid));
     assert(local.name!=other.name&&!IsEqualGUID(local.guid,other.guid));
     for(ULONG rc:{ERROR_SUCCESS,ERROR_ACCESS_DENIED,ERROR_ALREADY_EXISTS}){
         for(bool ours:{false,true}){
@@ -158,6 +169,21 @@ int main(){
     std::puts("Late start: immediate engine checks, quiet-window retry and focus return passed.");
     FrameTarget active,pending;
     active.begin(7,1000);pending.begin(8,1000);
+    for(unsigned i=0;i<12;++i){
+        active.preview({7,3,1000+i*8000u,false,EventKind::Native},1000000,1);
+        active.preview({7,3,1000+i*8000u,false,EventKind::Shown},1000000,1);
+    }
+    assert(!active.confirmed()&&active.seed.empty());
+    {
+        BasicPresent<TestCore> selected;
+        int old=TestCore::opens;
+        selected.request(7,0,false,true);
+        waitFor([]{return TestCore::marked.load();});
+        selected.request(7,0,false,false);
+        waitFor([]{return !TestCore::marked.load();});
+        assert(TestCore::opens==old+1);
+    }
+    TestCore::opens=0;
     for(unsigned i=0;i<8;++i){
         for(DWORD pid:{7u,8u}){
             Submission event{pid,3,1000+i*(pid==7?8000u:16000u),false};

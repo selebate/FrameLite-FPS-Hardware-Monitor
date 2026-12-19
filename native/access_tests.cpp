@@ -220,7 +220,17 @@ static void frameSources(){
         m.r.count=1;m.r.stale=false;m.r.game={1,63,63,63,16};
         check(m.refreshOutput()&&m.framesReady()&&m.output().frames==m.prefs.frames,"first frame in ordinary mode");
         check(hitCenter(m,m.metricBox(2))==MetricStart+2,"frame card hits match selected order");
+        m.r.game.count=0;
+        check(metric(m.r,FpsNow,true)==L"—","an empty recent window has no measured FPS");
+        m.r.game.count=1;
+        m.r.average=63;m.r.worstMs=16;
         m.r.stale=true;
+        check(metric(m.r,FpsAverage,true)==L"63.0"&&metric(m.r,LongestMs,true)==L"16.00",
+              "recording-wide summaries remain valid when the recent window expires");
+        for(auto id:{FpsNow,Fps1,Fps01,FrameMs}){
+            check(metric(m.r,id,true)==L"—","a stale stream must not show placeholder FPS");
+            check(metric(m.r,id,false)!=L"—","the stopped capture keeps its last measurements");
+        }
         check(m.refreshOutput()&&m.output().frames==std::vector<FrameId>{Fps1,FpsNow,Fps01},"unavailable frame time cannot leave a hole");
         m.r.stale=false;
         check(m.refreshOutput()&&m.output().frames==m.prefs.frames,"frame time returns in original position");
@@ -240,6 +250,25 @@ static void frameSources(){
     }
 }
 
+static void channelProjection(){
+    Model m;
+    m.pid=97;m.r.count=1;m.r.game.count=1;m.r.stale=false;
+    m.prefs.frames={DisplayFps,NativeFps,FpsNow,NativeMs,DisplayMs,ReflexGame,ReflexPc};
+    const auto saved=m.prefs.encode();
+    m.limited=true;m.refreshOutput(true);
+    check(m.output().frames==std::vector<FrameId>{FpsNow},"RTSS and games without markers retain only known fields");
+    m.r.details={20,10,8.5,0};
+    check(m.refreshOutput()&&m.output().frames==std::vector<FrameId>{DisplayFps,NativeFps,FpsNow,NativeMs,DisplayMs,ReflexGame},
+          "missing PC marker hidden without hiding game latency");
+    check(metric(m.r,NativeFps,true)==L"50"&&metric(m.r,DisplayFps,true)==L"100"&&metric(m.r,NativeMs,true)==L"20.00"&&
+          metric(m.r,DisplayMs,true)==L"10.00"&&metric(m.r,ReflexGame,true)==L"8.50"&&metric(m.r,ReflexPc,true)==L"—",
+          "native, displayed and latency values must have separate units");
+    m.r.details.pcMs=26;
+    check(m.refreshOutput()&&m.output().frames==m.prefs.frames,"PC latency returns to the requested position");
+    m.r.details={};m.limited=false;
+    check(m.output().frames==m.prefs.frames&&m.prefs.encode()==saved&&metric(m.r,NativeFps,true)==L"—",
+          "missing native signal never borrows submitted FPS");
+}
 static void overlayVisibility(){
     for(bool master:{false,true})for(bool foreground:{false,true})for(bool keep:{false,true})
         for(bool active:{false,true})for(bool metrics:{false,true}){
@@ -250,7 +279,7 @@ static void overlayVisibility(){
 }
 
 int main(){
-    overlayVisibility();
+    overlayVisibility();channelProjection();
     startupDecisions();singleInstance();projectedSensors();singleRowProjection();pagesAndMasks();frameSources();
     std::puts("Access: simulated startup consent, retry isolation, sensor visibility, grouped and single-row HUD, hit targets, paging, ETW/RTSS and settings passed.");
 }

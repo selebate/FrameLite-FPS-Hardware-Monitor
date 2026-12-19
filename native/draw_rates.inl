@@ -27,7 +27,7 @@ void drawRates(const Model& m){
         }
         text(icon,x+18,y,23,head,16,accent,3);
         text(title,x+44,y,240,head,13,ink,1);
-        int count=which?2:3;
+        int count=which?2:4;
         for(int j=1;j<count;++j)
             rect(x+20,y+head+(a.h-head)*j/count,a.w-38,1,line);
     };
@@ -62,7 +62,10 @@ void drawRates(const Model& m){
                              tr(L"当前只显示可用读数。管理员模式会恢复全部勾选项。",L"Only available readings are shown. Admin mode restores all selected metrics.")):
         m.needAccess?tr(L"已是管理员，但系统仍拒绝了帧率采集。可检查系统策略或改用 RTSS。",L"Windows blocked frame capture even with admin access. Check system policy or try RTSS."):
                      tr(L"已启用全部勾选项目，实际读数仍取决于驱动和硬件。",L"All selected metrics are enabled. Readings depend on your hardware and drivers."),R::Access);
-    row(0,2,tr(L"记录时长",L"Recording window"),
+    row(0,2,tr(L"Low 统计时长",L"Low window"),
+        compact?tr(L"1% 和 0.1% Low",L"1% and 0.1% Low"):
+                tr(L"仅影响两项 Low，实时帧率仍取近 1 秒。",L"Both lows only. Live FPS still uses one second."),R::Low1);
+    row(0,3,tr(L"记录时长",L"Recording window"),
         compact?tr(L"平均帧率、最长帧和 CSV",L"Average FPS, longest frame and CSV"):
                 tr(L"用于平均帧率、最长帧和 CSV 导出。",L"Applies to average FPS, longest frame and CSV exports."),R::Period60);
 
@@ -103,11 +106,13 @@ void drawRates(const Model& m){
         auto caption=[&](const Text& label,COLORREF color,int font=0,int size=13){
             text(label,b.x,b.y,b.w,b.h,size,color,font,DT_CENTER);
         };
-        if(i<R::PresetCount||(i>=R::Period60&&i<=R::Period300)){
+        if(i<R::PresetCount||(i>=R::Low1&&i<=R::Period300)){
             bool interval=i<R::PresetCount;
-            bool selected=interval?r.value(i>=R::HardwareFirst?1:0)==R::rates[i]:r.period==i-R::Period60;
+            bool low=i>=R::Low1&&i<=R::Low60;
+            bool selected=interval?r.value(i>=R::HardwareFirst?1:0)==R::rates[i]:
+                low?r.lowSeconds==RefreshPrefs::lowOptions[i-R::Low1]:r.period==i-R::Period60;
             fill(selected?pale:hot?panel:bg,selected||hot?accent:line);
-            unsigned ms=interval?R::rates[i]:unsigned(periods[i-R::Period60])*1000;
+            unsigned ms=interval?R::rates[i]:low?RefreshPrefs::lowOptions[i-R::Low1]*1000:unsigned(periods[i-R::Period60])*1000;
             caption(ms<1000?fmt(L"%u ms",ms):fmt(tr(L"%u 秒",L"%u s"),ms/1000),selected||hot?accent:ink,selected?1:0);
         }else if(i==R::ExportNow){
             control({b.x,b.y,b.w,b.h},m.exportFailed?tr(L"重试导出",L"Retry export"):

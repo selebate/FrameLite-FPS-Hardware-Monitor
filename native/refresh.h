@@ -11,6 +11,8 @@ struct RefreshPrefs {
     static constexpr unsigned defaultMs=1000;
     unsigned displayMs=0; // Existing files use zero for the default display cadence.
     unsigned hardwareMs=defaultMs;
+    unsigned lowSeconds=1;
+    static constexpr unsigned lowOptions[]={1,10,30,60};
     unsigned display() const {return displayMs?displayMs:defaultMs;}
     // Standby is a runtime policy, never written into the user's preferences.
     unsigned hardwarePeriod(bool idleHome)const{
@@ -31,6 +33,12 @@ struct RefreshPrefs {
         return ms>=minValue&&ms<=maximum?ms:0;
     }
     bool decodeLine(std::string_view row){
+        if(row.substr(0,11)=="LowSeconds="){
+            auto sec=parse(row.substr(11),1);
+            lowSeconds=1;
+            for(auto option:lowOptions)if(option==sec)lowSeconds=sec;
+            return true;
+        }
         if(row.substr(0,10)=="DisplayMs="){
             displayMs=parse(row.substr(10),minDisplay);return true;
         }
@@ -41,7 +49,7 @@ struct RefreshPrefs {
     }
     std::string encode() const{
         return "\r\n[Refresh]\r\nDisplayMs="+std::to_string(displayMs)+
-               "\r\nHardwareMs="+std::to_string(hardwareMs)+"\r\n";
+               "\r\nHardwareMs="+std::to_string(hardwareMs)+"\r\nLowSeconds="+std::to_string(lowSeconds)+"\r\n";
     }
 };
 
@@ -58,15 +66,16 @@ struct RateBox {
 };
 struct RefreshPanel {
     enum { DisplayFirst=0, HardwareFirst=6, PresetCount=12, ResetRates=PresetCount,
-           PickSource, Stop, Access, Period60, Period120, Period300, CancelRates, ApplyRates, ExportNow, Sources, RateControls };
+           PickSource, Stop, Access, Low1, Low10, Low30, Low60, Period60, Period120, Period300, CancelRates, ApplyRates, ExportNow, Sources, RateControls };
     static constexpr unsigned rates[PresetCount]={100,250,500,1000,2000,5000,250,500,1000,2000,3000,5000};
     bool open=false;
     int hover=-1,focus=-1,pressed=-1;
     int source=0,period=1;
+    unsigned lowSeconds=1;
     std::wstring frame,hardware;
     void begin(const RefreshPrefs& saved,int savedSource=0,int savedPeriod=1){
         *this=RefreshPanel{};
-        open=true;source=savedSource;period=savedPeriod;
+        open=true;source=savedSource;period=savedPeriod;lowSeconds=saved.lowSeconds;
         frame=std::to_wstring(saved.display());
         hardware=std::to_wstring(saved.hardwareMs);
     }
@@ -77,17 +86,18 @@ struct RefreshPanel {
     bool valid() const{return value(0)&&value(1);}
     RefreshPrefs result() const{
         const auto ms=value(0);
-        return {ms==RefreshPrefs::defaultMs?0:ms,value(1)};
+        return {ms==RefreshPrefs::defaultMs?0:ms,value(1),lowSeconds};
     }
     bool changed(const RefreshPrefs& saved,int savedSource,int savedPeriod) const {
         return value(0)!=saved.display()||value(1)!=saved.hardwareMs||
-               period!=savedPeriod||source!=savedSource;
+               lowSeconds!=saved.lowSeconds||period!=savedPeriod||source!=savedSource;
     }
     void choose(int id){
         if(id==ResetRates)frame=hardware=std::to_wstring(RefreshPrefs::defaultMs);
         else if(id>=DisplayFirst&&id<HardwareFirst)frame=std::to_wstring(rates[id]);
         else if(id>=HardwareFirst&&id<PresetCount)hardware=std::to_wstring(rates[id]);
         else if(id>=Period60&&id<=Period300)period=id-Period60;
+        else if(id>=Low1&&id<=Low60)lowSeconds=RefreshPrefs::lowOptions[id-Low1];
     }
     static constexpr bool enabled(int id,bool collecting){
         if(id==PickSource)return !collecting;
@@ -114,10 +124,10 @@ struct RefreshPanel {
     static constexpr int center(int which,int row,int w,int h){
         auto b=card(which,w,h);
         int head=heading(which,w,h);
-        return b.y+head+(b.h-head)*(row*2+1)/(which?4:6);
+        return b.y+head+(b.h-head)*(row*2+1)/(which?4:8);
     }
     static constexpr bool stacked(int which,int w,int h){
-        return card(which,w,h).h>=350;
+        return card(which,w,h).h>=(which?350:410);
     }
     static constexpr RateBox field(int row,int w=900,int h=700){
         auto b=card(1,w,h);
@@ -137,7 +147,7 @@ struct RefreshPanel {
         auto capture=card(0,w,h);
         bool stack=stacked(0,w,h);
         int left=capture.x+20,right=capture.x+capture.w-18;
-        int row=id==Access?1:id>=Period60&&id<=Period300?2:0;
+        int row=id==Access?1:id>=Low1&&id<=Low60?2:id>=Period60&&id<=Period300?3:0;
         int y=center(0,row,w,h)+(stack?10:-17);
         switch(id){
         case ExportNow:  return {w-159,74,134,36};
@@ -148,6 +158,10 @@ struct RefreshPanel {
         case PickSource: return {stack?left:right-210,y,stack?268:210,34};
         case Stop:       return {stack?left+280:right-330,y,102,34};
         case Access:     return {stack?left:right-116,y,116,34};
+        case Low1:case Low10:case Low30:case Low60:{
+            int step=stack?std::min(117,(right-left)/4):77;
+            return {(stack?left:right-302)+(id-Low1)*step,y,step-6,34};
+        }
         case Period60:case Period120:case Period300:{
             int step=stack?std::min(156,(right-left)/3):102;
             return {(stack?left:right-300)+(id-Period60)*step,y,step-6,34};

@@ -114,7 +114,7 @@ class CompactHud {
         const bool valid=number!=L"—",frame=slot<FrameCount;
         std::wstring_view unit;
         if(frame){
-            if(slot>=FrameMs)unit=L"ms";
+            if(milliseconds(slot))unit=L"ms";
         }else{
             // Use the metric's unit even while unavailable, leaving its slot blank.
             std::wstring_view format=definitions[slot-FrameCount].format;
@@ -131,8 +131,8 @@ class CompactHud {
             // Match the fixed numeric budget to the metric, never to the
             // current sample. Short strip labels stay beside their numbers.
             auto sample=L"888.8";
-            if(frame&&slot<FpsAverage)sample=strip?L"888":L"8888";
-            else if(frame&&slot>=FrameMs)sample=strip?L"88.88":L"888.88";
+            if(frame&&milliseconds(slot))sample=strip?L"88.88":L"888.88";
+            else if(frame&&slot!=FpsAverage)sample=strip?L"888":L"8888";
             else if(unit==L"MHz")sample=strip&&slot!=FrameCount+int(VramFreq)?L"8888":L"88888";
             else if(strip&&(slot==FrameCount+int(GpuLoad)||slot==FrameCount+int(GpuTemp)||
                             slot==FrameCount+int(FanSpeed)))sample=L"888";
@@ -163,7 +163,7 @@ public:
     ~CompactHud(){release();}
     static const wchar_t* label(FrameId f) {
         constexpr const wchar_t* names[]={L"FPS",L"1% Low",L"0.1% Low",L"平均 FPS",L"帧时间",L"最长帧"};
-        static_assert(_countof(names)==FrameCount);
+        if(f>=NativeFps)return frameLabel(f);
         return english()?frameLabel(f):names[f];
     }
     static Text rowLabel(SensorId s){
@@ -198,7 +198,8 @@ public:
     }
     static COLORREF color(FrameId f){
         constexpr COLORREF palette[]={RGB(88,229,191),RGB(146,198,255),RGB(255,202,121),
-            digit,RGB(191,193,255),RGB(255,176,189)};
+            digit,RGB(191,193,255),RGB(255,176,189),RGB(109,230,204),RGB(158,236,216),
+            RGB(146,198,255),RGB(190,211,255),RGB(255,207,143),RGB(255,183,147)};
         static_assert(_countof(palette)==FrameCount);
         return palette[f];
     }
@@ -230,7 +231,9 @@ public:
         const COLORREF hairline=RGB(0,0,weight*28/100);
         int y=pad;
         auto frameValue=[&](FrameId id){
-            constexpr const wchar_t* examples[]={L"248",L"164",L"132",L"239",L"4.03",L"24.80"};
+            constexpr const wchar_t* examples[]={L"248",L"164",L"132",L"239",L"4.03",L"24.80",
+                                                  L"124",L"8.06",L"248",L"4.03",L"13.42",L"28.64"};
+            static_assert(_countof(examples)==FrameCount);
             return example?Text(examples[id]):metric(m.r,id,m.pid!=0);
         };
         if(p.singleRow){

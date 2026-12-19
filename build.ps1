@@ -8,7 +8,7 @@ try {
         if (!$goldReady) {
             Write-Warning 'No cached upstream traces; skipping only trace_replay. Use -Test -FetchGold to download and verify the optional test data.'
         }
-        foreach ($suite in 'stats','access','report','mahm','hwinfo','sensor_sources','editor','page_layout','compact_hud','hud_style','refresh','sensor_worker','energy','zen_temperature','zen_clocks','spd_temperature','gpu_extra','nvidia_live','present_frames','game_target','capture','trace_replay') {
+        foreach ($suite in 'stats','access','report','mahm','hwinfo','sensor_sources','editor','page_layout','compact_hud','hud_style','refresh','sensor_worker','energy','zen_temperature','zen_clocks','spd_temperature','gpu_extra','nvidia_live','present_frames','game_target','capture','frame_channels','trace_replay') {
             if ($suite -eq 'trace_replay' -and !$goldReady) { continue }
             $exe = "build\$($suite)_tests.exe"
             $useCore = $suite -in 'capture','trace_replay'

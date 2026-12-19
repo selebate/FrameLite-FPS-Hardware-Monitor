@@ -4,6 +4,11 @@
 struct PMTraceConsumer;
 
 struct PMTraceSession {
+    // FrameLite: a full or abandoned trace using the same providers must
+    // not block this desktop consumer. Stop our trace at hybrid shutdown.
+    static constexpr ULONG LiveMode = EVENT_TRACE_REAL_TIME_MODE |
+        EVENT_TRACE_INDEPENDENT_SESSION_MODE | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN;
+
     enum TimestampType {
         TIMESTAMP_TYPE_QPC = 1,
         TIMESTAMP_TYPE_SYSTEM_TIME = 2,
@@ -11,6 +16,11 @@ struct PMTraceSession {
     };
 
     PMTraceConsumer* mPMConsumer = nullptr; // Required PMTraceConsumer instance
+    // FrameLite may enable one additional provider on the same live trace.
+    // These fields are immutable while ProcessTrace is running.
+    GUID mAuxProvider = {};
+    void* mAuxContext = nullptr;
+    void (*mAuxEvent)(void*, EVENT_RECORD*) = nullptr;
 
     LARGE_INTEGER mStartTimestamp = {};
     LARGE_INTEGER mTimestampFrequency = {};

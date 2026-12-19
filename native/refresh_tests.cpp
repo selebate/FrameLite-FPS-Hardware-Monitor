@@ -78,7 +78,22 @@ int main(){
     setLanguage(Language::Chinese);assert(message.text()==L"显示 375 ms · 采样 1750 ms");
     assert(initial.order.size()==10&&initial.frames.size()==3&&initial.enabled);
     assert(initial.refresh.display()==1000&&initial.refresh.hardwareMs==1000);
-    assert(initial.source==0&&initial.period==1);
+    assert(initial.source==0&&initial.period==1&&initial.refresh.lowSeconds==1);
+    for(auto invalid:{"0","4","10x","30.0","61","600","-1",""}){
+        auto decoded=SensorPrefs::decode(std::string("LowSeconds=")+invalid+"\n");
+        assert(decoded.refresh.lowSeconds==1);
+    }
+    for(int i=0;i<4;++i){
+        RefreshPanel draft;
+        draft.begin(initial.refresh);
+        draft.choose(RefreshPanel::Low1+i);
+        assert(draft.changed(initial.refresh,0,1)==(i!=0));
+        draft.choose(RefreshPanel::ResetRates);
+        auto stored=initial;stored.refresh=draft.result();
+        auto result=SensorPrefs::decode(stored.encode());
+        assert(result.refresh.lowSeconds==RefreshPrefs::lowOptions[i]);
+        assert(result.refresh.hardwareMs==1000&&result.refresh.display()==1000&&result.period==1);
+    }
     auto pick=initial;pick.source=2;pick.period=0;
     auto restored=SensorPrefs::decode(pick.encode());
     assert(restored.source==2&&restored.period==0);

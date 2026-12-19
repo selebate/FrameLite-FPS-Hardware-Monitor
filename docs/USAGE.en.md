@@ -14,7 +14,7 @@ Drag an edge or corner of the main window to resize it, or maximize the window. 
 | [Standard · Classic](images/en/overview.png) | **Metrics** combines selection and ordering. **Appearance** combines position and color controls. |
 | [Wide · Midnight](images/en/midnight-home.png) | Overview shows hardware readings to the right of the chart. Capture shows recording and refresh settings side by side. |
 
-This guide covers [FrameLite v0.1.0-preview.4](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.4). Learn about [detecting running games](#choosing-a-game), [reordering a single row](#reordering-a-single-row), [skins](#choosing-a-skin), [Keep HUD visible](#keeping-the-hud-visible) and [OLED pixel shift](#oled-pixel-shift).
+This guide covers [FrameLite v0.1.0-preview.5](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.5). Learn about [frame generation and Reflex](#frame-generation-and-reflex), [the Low window](#capture-and-refresh-rates), [detecting running games](#choosing-a-game), [reordering a single row](#reordering-a-single-row), [skins](#choosing-a-skin), [Keep HUD visible](#keeping-the-hud-visible) and [OLED pixel shift](#oled-pixel-shift).
 
 ## Startup and permissions
 
@@ -102,6 +102,29 @@ Look in `reports/` beside the executable. Each CSV filename includes the process
 
 VRAM use, clock and temperature belong to GPU. Memory module temperatures belong to RAM. Empty groups take no space. The HUD hides if there are no visible metrics.
 
+### Frame generation and Reflex
+
+Go to **Overlay → Metrics → FPS** to select and reorder each reading separately. The screenshot uses simulated data.
+
+![Native, displayed and Reflex readings](images/en/frame-channels.png)
+
+| To measure | Select | How it works |
+|---|---|---|
+| Game rendering rate | Native FPS, Native frame time | Counts one Reflex Present start per game frame ID. Frame time is the mean interval between those markers. |
+| Output including generated frames | Displayed FPS, Displayed frame time | Uses Windows display timestamps for the primary swap chain. Counts observable generated frames and excludes discarded frames. Works with frame generation off, too. |
+| CPU game processing | Reflex game latency | Mean duration from simulation start to Present start for the same frame, also called FS2P. |
+| PC latency | Reflex PC latency | Estimates [NVIDIA PC latency](https://developer.nvidia.com/blog/understanding-and-measuring-pc-latency/) using input events, tagged frame IDs and matched display events. Excludes peripheral and display panel latency. |
+
+![Single-row HUD showing the six optional readings with sample data](images/en/frame-strip.png)
+
+In this example, native frames arrive about 16.67 ms apart and displayed frames arrive about 8.33 ms apart, giving 60 and 120 FPS respectively. FrameLite counts each stream independently without assuming a DLSS multiplier. These intervals describe frame cadence. Measuring how long it takes for an input to affect a displayed frame requires additional input and display events.
+
+If **Game lat.** has a value while **PC lat.** shows a dash, check the hints in **Overlay → Metrics → FPS**. The first reading only needs simulation and Present markers from the same frame. The second also needs a sampled input tagged with a frame ID and a matching display event. Administrator access cannot supply missing game markers. Standard mode hides unavailable readings.
+
+All six readings require built-in capture and are off by default. Native and game latency readings reuse the existing session. Displayed readings enable additional display tracking. If PC latency is the only extra metric, display tracking waits for a tagged input. Leave all six unchecked to minimize overhead. Basic readings remain available with RTSS.
+
+Current FPS, both lows, the chart and CSV keep using the original frame stream. Built-in capture counts application submissions, which can include generated frames. Toggling these metrics preserves the recording and keeps auxiliary events out of the CSV.
+
 ### Reordering a single row
 
 Choose **Single row** under **Metrics → HUD layout** or **Order → HUD layout** in a narrow window. The preview shows a horizontal strip in HUD order. Drag a reading left or right and release it to save the new order. If the strip extends beyond the preview, use the left and right arrows or scroll the mouse wheel over the strip to move one metric at a time. Scrolling affects only the preview. The in-game HUD still shows the full row.
@@ -166,12 +189,13 @@ Skins preserve text colors, background color settings, transparency, placement a
 
 ![Capture settings and editable refresh intervals](images/en/capture.png)
 
-**Capture settings require confirmation.** After changing the frame source, recording window or refresh rates, select **Apply** to save or **Cancel** to discard edits on this page. For details on sensor data and hardware requirements, select **Sources** beside **Frame rate and recording**.
+**Capture settings require confirmation.** After changing the frame source, Low window, recording window or refresh rates, select **Apply** to save or **Cancel** to discard edits on this page. For details on frame, latency and hardware requirements, select **Sources** beside **Frame rate and recording**.
 
 Stop capture before changing **Capture → Frame source**. **Auto · PresentMon first** tries the built-in collector and falls back to an existing RTSS session if needed. **PresentMon only** disables fallback. **RTSS** requires RTSS to be running and tracking the game. FrameLite does not launch RTSS.
 
 | Setting | Range | What it controls |
 |---|---|---|
+| Low window | 1, 10, 30 or 60 seconds, default 1 | Both lows use the available samples in this rolling window, starting with the first interval. You can apply a change during capture. |
 | Recording window | 60, 120 or 300 seconds, default 120 | Average FPS, longest frame and CSV history. Shortening the window can remove older samples. |
 | FPS display | 100–60,000 ms, default 1,000 | Refresh rate of frame readings in the main window and HUD. |
 | Hardware sampling | 250–60,000 ms, default 1,000 | How often FrameLite polls selected sensors. Some devices have their own limits. |
@@ -180,10 +204,10 @@ Select a preset or enter whole milliseconds and choose **Apply**. For example, F
 
 When **Overview** is idle, the regular hardware preview interval is at least five seconds. A longer interval remains unchanged. The dashboard shows the effective interval. Opening settings, probing a game or starting a capture restores your configured interval. A game being monitored in the background keeps its regular cadence.
 
-- Live FPS, both lows and recent mean frame time use the most recent second. [Why the two lows can match](../README.en.md#why-the-two-lows-can-match)
+- Live FPS and recent mean frame time use the most recent second regardless of the Low window. [Why the two lows can match](../README.en.md#why-the-two-lows-can-match)
 - ETW can deliver events in batches, so rapid refreshes can show repeated values. FrameLite aggregates live readings roughly every 100 ms of frame time. Display intervals over a second may hide brief stutters.
 - The chart shows peaks in 100 ms bins across the last 12 seconds. Its vertical scale expands in steps and waits about two seconds before shrinking. Depending on the scale, blue guides mark 8.3, 16.7 and 33.3 ms, which correspond to about 120, 60 and 30 FPS.
-- Once a capture has started, a second with no new frames can show 1 FPS. Very long frames can round to 0 FPS. Loading, pausing and shader compilation can all produce long intervals.
+- Built-in capture holds the last measured values between ETW batches. After two seconds without new frames, live FPS, both lows and recent frame time show a dash. The recording average and longest frame remain available. Loading, pausing and shader compilation can all produce long intervals. Very long frames can round to 0 FPS.
 - With a long polling interval, Windows CPU load, package power and estimated frequency may receive one extra reading about 225 ms after the initial sample. If the main window is minimized with no game active, sampling pauses and sensor resources are released after 30 seconds of inactivity.
 
 ## Hardware readings
@@ -207,7 +231,11 @@ If you already use Afterburner or HWiNFO, you can enable shared memory to supply
 
 **No FPS appears.** Bring the game to the foreground and select the rendering process manually. Check the active source in **Overview**. If FrameLite falls back to RTSS and RTSS is unavailable, stop capture and check **Capture → Capture access**. If the game uses an unsupported event path, an existing RTSS setup may help.
 
-**FPS differs from another tool.** Built-in capture measures application frame submissions. Some generated frames, including those produced by DLSS frame generation, may be absent. RTSS can also sample at a different point in the rendering pipeline.
+Built-in capture uses Windows' [independent ETW session mode](https://learn.microsoft.com/en-us/windows/win32/etw/logging-mode-constants) to reduce the impact of event write failures in other monitoring tools. After an update, exit the old FrameLite instance and open the new one. The game can keep running.
+
+**FPS differs from another tool.** Built-in capture measures frame submissions. Depending on the rendering path, that stream may include generated frames or omit some of them. RTSS can also sample at a different point in the rendering pipeline.
+
+**Current FPS works but the new readings are blank.** Check **Capture → Frame source**. RTSS mode and RTSS fallback provide only basic frame data. With built-in capture, let the game render for a few seconds. Native readings require game markers and displayed readings need Windows display events. [See what each metric needs](#frame-generation-and-reflex).
 
 **The dashboard works but the game overlay is missing.** Check **Show HUD**, enable at least one available metric and turn on **Hardware** for hardware-only layouts. Try borderless windowed mode with the game in the foreground. To reset placement and colors, choose **Overlay → Appearance → Reset style**.
 

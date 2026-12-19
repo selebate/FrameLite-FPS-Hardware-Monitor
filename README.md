@@ -2,17 +2,19 @@
 
 **简体中文** · [English](README.en.md)
 
-在游戏内查看 FPS、1% Low、0.1% Low、帧时间和硬件读数。FrameLite 使用原生 C++，支持 Windows x64、前台游戏自动识别、可点穿的浮窗和逐帧 CSV 导出。
+FrameLite 是一款用 C++ 编写的 Windows x64 游戏监控工具。可在浮窗里对比原生渲染和帧生成后的 FPS、帧时间，查看两项 Low、Reflex 延迟和硬件读数。支持游戏自动识别、鼠标点穿和逐帧 CSV 导出。
 
-**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-windows-x64.zip)** · [v0.1.0-preview.4 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.4) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-source.zip)
+**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-windows-x64.zip)** · [v0.1.0-preview.5 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.5) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-source.zip)
 
-**游戏先开也能识别。** 启动时，FrameLite 会检查已经打开的游戏窗口。若后台只有一个符合条件的游戏进程，确认它持续出帧后就会开始监控。切回游戏会立即触发检查。[了解识别条件](docs/USAGE.md#开始和停止)
+![原生 60 FPS、输出 120 FPS 和两项 Reflex 延迟，使用模拟数据](docs/images/frame-strip.png)
 
+**预览版 5 新增 6 个可选读数。** 在「悬浮窗 → 显示项目 → 帧率」中，分别勾选原生渲染和生成后的 FPS、帧时间，以及 Reflex 游戏延迟、PC 延迟。新增读数默认关闭，仅支持内置采集。[查看指标和数据要求](docs/USAGE.md#帧生成与-reflex)
+
+- **选择 Low 统计时长**。在「采集设置」选择 [1、10、30 或 60 秒](#为什么两项-low-有时相同)，点「应用更改」。不会清空记录，实时 FPS 仍取近 1 秒。
+- **自动识别游戏**。游戏先开也能识别。新版使用独立 ETW 会话，减少其他监控工具的事件写入故障对帧率采集的影响。[了解识别条件](docs/USAGE.md#开始和停止)
 - **自定义浮窗**。按设备分组显示，或在[横向单行预览](docs/images/single-order.png)中拖动排序。皮肤和浮窗设置会自动保存。可选[切屏保留浮窗](docs/USAGE.md#切屏保留浮窗)和 [OLED 像素微移](docs/USAGE.md#oled-像素微移)。
 - **调整界面**。[窗口布局](docs/USAGE.md#语言与窗口布局)随尺寸变化，界面跟随 Windows 显示语言。主窗口和浮窗可以分别选用[经典、液态玻璃、深海或暖陶](docs/USAGE.md#皮肤选择)。
 - **保存测试记录**。监控结束前打开「结束时导出」，即可[自动保存逐帧 CSV 和本次监控信息](docs/USAGE.md#保存记录)。默认关闭。
-
-![横向单行浮窗，帧率与 GPU、CPU、RAM 的模拟读数](docs/images/single-row.png)
 
 升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
 
@@ -33,18 +35,24 @@
 
 ## 运行效果
 
-![监控概览，示例已打开「结束时导出」。帧率和硬件读数均为模拟数据](docs/images/overview.png)
+![监控概览中的原生与输出帧率、两项 Low、帧时间及延迟，使用模拟数据](docs/images/overview.png)
+
+图中原生帧间隔为 **16.67 ms**，输出帧间隔为 **8.33 ms**。这两项表示相邻帧之间的时间。游戏延迟和 PC 延迟需要另外匹配游戏标记和显示事件。
 
 - **调整窗口**。拖动边框或四角改变大小。窗口较宽时，硬件读数移到概览右侧，采集设置并排显示。窗口较窄时，悬浮窗的指标、排序、位置和配色分开编辑。[深海 · 宽窗口](docs/images/midnight-home.png) · [暖陶 · 窄窗口](docs/images/terracotta-home.png)
 - **看瞬时卡顿**。FPS、1% Low 和 0.1% Low 从第一个有效帧间隔开始显示。曲线保留近 12 秒的峰值，鼠标指向某一时刻即可查看耗时。
 - **改显示内容**。点击概览中的数字即可编辑对应项目。默认按设备分组，每行可排 2、3、4 项。在「显示项目」选「横向单行」，就能在同一条预览中横向拖动读数来排序。窄窗口下打开「排序」。
 - **调浮窗外观**。在「外观与位置」拖动浮窗预览来定位，松开鼠标时保存。窄窗口下打开「位置」。按 Esc 返回概览会保留修改。[查看悬停放大示例](docs/images/single-detail.png)
-- **改采集参数**。在「采集设置」调整来源、记录时长和刷新间隔后，点「应用更改」保存，或点「取消」放弃。点「帧率与记录」旁的「数据源帮助」查看传感器说明。
+- **改采集参数**。在[采集设置](docs/images/capture.png)中调整帧率来源、Low 统计时长、记录时长和刷新间隔。点「应用更改」保存，或点「取消」放弃。「数据源帮助」会解释帧率、延迟和硬件读数的来源。
 - **保存测试记录**。开启「结束时导出」，载入场景后点「清零」，测完点「停止监控」。程序会把最近 60、120 或 300 秒内的有效帧记录写到 `reports/`。要临时保存一次，选择「采集设置 → 立即导出」。
 
 只显示帧率
 
 ![三项帧率的单行浮窗，使用模拟数据](docs/images/fps.png)
+
+横向单行
+
+![横向单行浮窗中的帧率与 GPU、CPU、RAM 模拟读数](docs/images/single-row.png)
 
 按设备分组
 
@@ -57,6 +65,7 @@
 | 项目 | 数据来源与限制 |
 |---|---|
 | FPS、两项 Low、帧时间 | 内置 ETW 或已有 RTSS。内置路径不按 CPU 或显卡品牌筛选，能否采到取决于权限和游戏的渲染路径 |
+| 原生渲染、生成后、Reflex | 仅内置采集。原生帧率依赖游戏的 Reflex 标记，生成后帧率依赖 Windows 显示事件，PC 延迟还需要可匹配的输入标记。额外采集默认关闭 |
 | CPU 占用、物理内存用量 | Windows 系统读数，统计全机。占用率需两次采样 |
 | CPU 频率、封装功耗 | 可用时读取 Windows 性能计数器和能源计量。带「≈」的频率是估算值。部分系统不提供相应计数器 |
 | NVIDIA 显卡 | 通过显卡驱动的 NVML 读取占用、温度、功耗、显存用量、核心与显存频率、风扇。各卡支持的项目不同 |
@@ -68,23 +77,25 @@
 
 ## 为什么两项 Low 有时相同
 
-三项实时帧率使用**近 1 秒**内结束的有效帧间隔。设共有 `N` 个间隔，计时单位是毫秒。
+打开「采集设置 → Low 统计时长」，选择 **1、10、30 或 60 秒**，点「应用更改」。两项 Low 共用一个滚动窗口，默认为 1 秒。刚开始监控时直接使用已有样本。实时 FPS 和近期平均帧时间始终取近 1 秒。
+
+设 `N` 为选定 Low 窗口内结束的有效帧间隔数，计时单位为毫秒。两项 Low 沿用原始帧率来源，增减原生、输出或延迟读数不会改变统计样本。
 
 | 指标 | 计算方法 |
 |---|---|
-| FPS | 1000 除以所有间隔的平均值 |
+| 实时 FPS | 1000 除以近 1 秒所有间隔的平均值 |
 | 1% Low | 取耗时最长的 `max(1, floor(N / 100))` 个间隔，用 1000 除以它们的平均值 |
 | 0.1% Low | 取耗时最长的 `max(1, floor(N / 1000))` 个间隔，用 1000 除以它们的平均值 |
 
-结果四舍五入为整数。只有 144 个间隔时，两项都取最慢的一帧。有 240 个间隔时，两项分别取最慢的两帧和一帧。记录时长和数字刷新间隔不会改变这一秒的范围，不能直接把这两项与整段跑分的百分位结果比较。
+结果四舍五入为整数。只有 144 个间隔时，两项都取最慢的一帧。有 240 个间隔时，两项分别取最慢的两帧和一帧。延长 Low 统计时长可让更多样本参与计算。记录时长和显示刷新间隔独立设置。整段跑分的百分位结果可能与这里不同。
 
 ## 常见问题
 
 **浮窗没有出现。** 确认游戏位于前台、已开启「浮窗显示」、至少勾选了一项可见指标。先看概览里有没有帧率，再按[排查步骤](docs/USAGE.md#常见问题)区分采集和显示问题。独占全屏或游戏自身限制可能使浮窗不可见。
 
-**开启帧生成后和别的工具读数不同。** 内置路径统计应用提交的帧间隔，不能保证包含 DLSS 等生成的所有显示帧。RTSS 的采样点也可能不同。
+**开启帧生成后和别的工具读数不同。** 内置采集的「实时 FPS」统计提交事件，「原生渲染 FPS」统计游戏标记的真实帧，「生成后 FPS」统计 Windows 能追踪的显示帧。驱动和显示模式会影响可见事件，实际比例可能随场景变化。RTSS 的采样点也可能不同。
 
-**是否会影响游戏。** 任何采集和绘制都有开销。只看帧率时可关闭硬件监控并最小化主窗口。建议用同一场景自行对比。更新间隔过长可能错过短暂卡顿。
+**怎样减少开销？** 只看基础 FPS 和 Low 时，保持新增项目关闭，关掉硬件监控并最小化主窗口。原生帧率和游戏延迟复用已有会话，输出指标会额外跟踪显示事件。取消勾选两项 Low 后，程序会跳过慢帧筛选。
 
 **是否会注入游戏。** FrameLite 自身使用独立的透明窗口和 ETW，不向游戏进程注入代码。第三方工具有各自的工作方式。请遵守游戏的使用规则，不保证所有反作弊环境均兼容。
 

@@ -286,6 +286,18 @@ internal static class HoverUI
         Check(Difference(editor, Snapshot(null, 312)) > 300, "CPU category did not open");
         Sweep("CPU", "hover-cpu.png", 312);
         Click(105,200);
+        string initial=File.ReadAllText(Ini);
+        string[] channels={"native.fps","native.ms","display.fps","display.ms","reflex.game","reflex.pc"};
+        string selected="Metrics=fps,low1,low01,avg";
+        for(int i=0;i<channels.Length;++i){
+            Click(47,234+(i+6)*33);
+            selected+=","+channels[i];
+            Check(File.ReadAllText(Ini).Contains(selected+"\r\n"),"New metric was not saved independently: "+channels[i]);
+        }
+        Sweep("Frame channels","hover-channels.png",312);
+        for(int i=0;i<channels.Length;++i)Click(47,234+(i+6)*33);
+        Check(File.ReadAllText(Ini)==initial,"Toggling new metrics changed existing readings or device order");
+        Console.WriteLine("Six independent native, displayed and Reflex fields saved immediately and round-tripped.");
         saved=File.ReadAllText(Ini);
         Check(saved.Contains("Metrics=fps,low1,low01,avg") &&
               saved.Contains("Order=gpu.usage,cpu.usage,gpu.temp,ram.used,gpu.power,gpu.memory"),

@@ -17,6 +17,7 @@
 #include "rtss.h"
 #include "sensor_worker.h"
 #include "present.h"
+#include "frame_channels.h"
 #include "game_discovery.h"
 #include "overlay_target.h"
 #include "pixel_shift.h"
@@ -70,6 +71,11 @@ class App {
     HANDLE process=nullptr;
     Rtss rtss;
     Present pm;
+    BasicPresent<DisplayCore> displayTrace;
+    FrameChannels channels;
+    FrameOptions channelOptions{};
+    std::vector<Submission> displays;
+    DWORD displayPid=0;
     GameTarget detector;
     Discovery scan;
     LaunchHint launchHint;
@@ -358,11 +364,14 @@ class App {
         if(!stats)return;
         bool preview=m.editor.open&&!m.editor.styling;
         bool worst=preview||m.prefs.frameVisible(LongestMs);
-        bool lows=preview||m.prefs.frameVisible(Fps1)||m.prefs.frameVisible(Fps01);
+        bool lows=m.prefs.frameVisible(Fps1)||m.prefs.frameVisible(Fps01);
         const bool previousStale=m.r.stale;
-        m.r=stats->read(m.pid!=0,ReadOptions{chart,worst,lows},m.native());
+        auto details=m.r.details;
+        if(m.pid)details=channelOptions.any()?channels.read(qpcNow()):FrameDetails{};
+        m.r=stats->read(m.pid!=0,ReadOptions{chart,worst,lows,m.prefs.refresh.lowSeconds},m.native());
+        m.r.details=details;
         if(chart)m.axis.update(m.r.peaks,GetTickCount64(),m.started);
-        if(m.limited&&(m.framesShown!=m.framesReady()||previousStale!=m.r.stale||
+        if(m.limited&&(channelOptions.any()||m.framesShown!=m.framesReady()||previousStale!=m.r.stale||
                       (!m.pid&&m.hideRecentMs)))refreshLayout();
     }
     void openEditor(bool hardware=false,int key=-1,bool selected=false,bool style=false){
@@ -490,7 +499,9 @@ class App {
         if(refreshUiTest){++sourceHelpCalls;return;} // Keep fixture dialogs off the desktop.
 #endif
         uiMessage(mainWin,tr(
-            L"1% Low 和 0.1% Low 取近一秒最慢的帧间隔计算。少于 200 个间隔时，两项都取最慢的一帧，读数相同属于正常情况。\n\n"
+            L"实时 FPS 和帧时间统计近 1 秒的提交帧。两项 Low 使用选定时长内最慢的提交帧间隔，少于 200 个间隔时读数相同。\n\n"
+            L"原生渲染使用游戏的 Reflex 提交标记。生成后帧率取 Windows 记录的显示时刻，可包含生成帧。勾选输出指标会增加图形事件采集。\n\n"
+            L"Reflex 游戏延迟从模拟开始算到提交。PC 延迟还需要游戏提供输入标记并匹配显示事件。以上项目需要内置采集，缺少数据时显示横线。\n\n"
             L"普通权限下，概览和浮窗只显示当前能读到的项目，已选项和顺序仍会保留。\n\n"
             L"CPU 占用和物理内存使用 Windows 读数，GPU 数据主要使用 NVIDIA NVML。\n\n"
             L"9950X3D 上，PawnIO 提供 CPU 和 CCD 温度、当前及有效频率。CPU 封装功耗优先通过 Windows 能源计量读取。"
@@ -500,7 +511,9 @@ class App {
             L"免费版共享有 12 小时时限，超时后需手动重新启用。\n\n"
             L"内存条按可读的 DIMM 传感器编号排序，优先使用 SPD Hub 温度。横线代表当前无有效读数。"
             L"本工具不会安装驱动或改写传感器设置。",
-            L"1% Low and 0.1% Low use the slowest frame intervals in the last second. With fewer than 200 intervals, both use the single slowest frame.\n\n"
+            L"Live FPS uses one second of submissions. Both lows use the selected window. Below 200 intervals they use the same slowest frame.\n\n"
+            L"Native FPS needs Reflex present markers. Displayed FPS uses extra Windows display events and may include generated frames.\n\n"
+            L"Reflex game latency measures simulation start to present. PC latency also requires tagged input and matching display events. These metrics require built-in capture. A dash means no reading.\n\n"
             L"Standard mode hides unavailable readings but keeps your selection and order.\n\n"
             L"Windows supplies CPU usage and memory readings. GPU metrics mainly come from NVIDIA NVML. NVAPI is preferred for RTX 5090 core voltage and VRAM temperature.\n\n"
             L"On a Ryzen 9 9950X3D, PawnIO can provide CPU and CCD temperatures and current and effective clocks. Windows Energy Meter is preferred for CPU package power. ≈ marks an estimated active CPU clock.\n\n"
@@ -525,6 +538,8 @@ class App {
             redraw();
         }
         if(sampling)syncSensors();
+        if(m.pid&&m.native()&&current.pid==m.pid&&!finishing&&!(channelOptions==m.prefs.frameOptions()))
+            configureChannels(true);
         update(true);
     }
     void editorAction(int id){
@@ -745,10 +760,46 @@ class App {
             if(m.tab()==Home)dirty(m.page.hardware());
         }else syncPump();
     }
+    void syncDisplayTrace(){
+        // The ordinary trace can already provide screen timestamps in its
+        // extended fallback mode. Never start two display correlations.
+        DWORD desired=m.pid&&!m.trackingDisplay&&m.native()&&channelOptions.any()&&
+            channels.wantsDisplay(qpcNow())?m.pid:0;
+        if(displayPid==desired)return;
+        displayPid=desired;
+        if(desired)displayTrace.request(desired,0,true);
+        else displayTrace.stop();
+    }
+    void configureChannels(bool editing=false){
+        auto next=m.pid&&m.native()?m.prefs.frameOptions():FrameOptions{};
+        if(editing&&channelOptions.any()&&next.any()){
+            channels.select(next);
+        }else{
+            LARGE_INTEGER hz{};
+            if(next.any())QueryPerformanceFrequency(&hz);
+            channels.begin(m.pid,uint64_t(hz.QuadPart),qpcNow(),next);
+            m.r.details={};
+        }
+        channelOptions=next;
+        if(m.pid&&m.native())pm.request(m.pid,pending.pid,m.trackingDisplay,channelOptions.markers());
+        syncDisplayTrace();
+    }
+    void readDisplayTrace(uint64_t hz){
+        if(!channelOptions.any()||!m.pid)return;
+        syncDisplayTrace();
+        const bool confirmed=current.confirmed();
+        if(confirmed)channels.bind(current.chain());
+        if(confirmed&&displayPid){
+            uint64_t freq=0,gen=0;
+            if(!displayTrace.poll(displays,freq,gen)&&freq==hz)
+                for(const auto& s:displays)channels.receive(s);
+        }
+        channels.settle(qpcNow());
+    }
     void dropTrial(){
         pending.begin(0);probeAt=0;
         if(!m.pid)m.trackingDisplay=false;
-        pm.request(m.native()?m.pid:0,0,m.trackingDisplay);
+        pm.request(m.native()?m.pid:0,0,m.trackingDisplay,channelOptions.markers());
         if(!m.pid)timer(250);
     }
     void resetSource(){
@@ -790,8 +841,8 @@ class App {
                 current.begin(pid);m.trackingDisplay=false;
             }
             pending.begin(0);probeAt=manualAt=0;manualHasFrames=autoStart;
-            pm.request(pid,0,m.trackingDisplay);
         }else if(m.rtssSource())rtss.begin(autoStart);
+        configureChannels();
         blocked=0;nextDraw=nextCheck=0;discontinuity=false;warning={};
         m.r={};m.frameLost=false;refreshLayout();m.status=Notice{L"等待游戏提交新帧…",L"Waiting for the game to submit frames…"};
         syncSensors();
@@ -807,7 +858,9 @@ class App {
         ShowWindow(hud,SW_HIDE);
         hudTarget={};hudShift={};
         KillTimer(mainWin,displayId);
-        m.pid=0;rtss.close();pm.stop();syncSensors();
+        auto details=channelOptions.any()?channels.read(qpcNow()):FrameDetails{};
+        m.pid=0;rtss.close();pm.stop();configureChannels();syncSensors();
+        m.r.details=details;
         current.begin(0);pending.begin(0);probeAt=manualAt=exitedAt=0;m.trackingDisplay=false;
         following=false;scan={};launchHint={};detector.reset();
         if(process){CloseHandle(process);process=nullptr;}
@@ -828,9 +881,16 @@ class App {
         stats->add(us);
     }
     void receiveFrame(const Submission& event,uint64_t freq,uint64_t generation){
+        if(event.kind!=EventKind::Submit){
+            if(channelOptions.any())channels.receive(event);
+            return;
+        }
         current.accept(event,freq,generation,[&](uint32_t us){
             interval(us);manualHasFrames=true;
-        },[&]{discontinuity=true;});
+        },[&]{
+            discontinuity=true;
+            if(channelOptions.any())channels.begin(m.pid,freq,event.time,channelOptions);
+        });
     }
     void readRtss(){
         warning=rtss.poll(m.pid,[this](uint32_t us){interval(us);},[this]{discontinuity=true;});
@@ -1011,7 +1071,7 @@ class App {
             return;
         }
         pending.begin(id);probeAt=0;
-        pm.request(m.pid,id,m.trackingDisplay);
+        pm.request(m.pid,id,m.trackingDisplay,channelOptions.markers());
         timer(100);
         if(!m.pid)status(h==fg?
             Notice{L"正在确认前台程序是否持续出帧…",L"Checking that the foreground app is rendering frames…"}:
@@ -1031,6 +1091,7 @@ class App {
             Notice{L"内置采集失败，Windows 错误 %lu。可在数据源菜单重新选择。",L"Built-in capture failed (Windows error %lu). Try a different frame source.",code};
         pm.stop();current.begin(0);pending.begin(0);probeAt=0;m.trackingDisplay=false;
         denied=true;scan={};
+        displayTrace.stop();displayPid=0;channelOptions={};m.r.details={};
         if(!m.source){
             m.fallback=true;
             if(m.pid){
@@ -1055,10 +1116,11 @@ class App {
         if(pending.pid&&!probeAt)probeAt=now;
         if(m.pid&&!manualAt)manualAt=now;
         for(const auto& event:submissions){
-            if(m.pid && event.pid==m.pid){
+            if(m.pid && (event.pid==m.pid||event.kind==EventKind::LostMarkers)){
                 receiveFrame(event,freq,gen);
             }else if(pending.pid && event.pid==pending.pid)pending.preview(event,freq,gen);
         }
+        readDisplayTrace(freq);
         if(pending.pid && pending.confirmed()){
             auto target=autoCandidate(foreground(),now);
             if(target.pid==pending.pid)start(pending.pid,true);
@@ -1072,7 +1134,8 @@ class App {
         // Never restart a healthy game just because a different window is quiet.
         if(((trialTimedOut&&!m.pid)||manualSilent)&&!m.trackingDisplay){
             m.trackingDisplay=true;probeAt=manualAt=0;
-            pm.request(m.pid,pending.pid,true);
+            pm.request(m.pid,pending.pid,true,channelOptions.markers());
+            syncDisplayTrace();
             if(!m.pid)status(Notice{L"正在尝试扩展图形事件采集…",L"Trying extended graphics event capture…"});
         }else if(trialTimedOut){
             scan.reject(pending.pid,now,!m.pid&&detector.engineWindow(pending.pid,scan.window));
@@ -1523,7 +1586,7 @@ class App {
         case Reset:
             if(!ask(tr(L"清零当前帧率记录并继续采集吗？清零后无法导出本段数据。",L"Reset the current capture and keep monitoring? You will lose all frames in this capture."))||!m.pid)return;
             stats->clear();stats->rtss=m.rtssSource();m.axis={};discontinuity=false;m.started=GetTickCount64();m.duration=0;
-            if(m.native())current.begin(m.pid);else if(m.rtssSource())rtss.begin(false);
+            if(m.native()){current.begin(m.pid);configureChannels();}else if(m.rtssSource())rtss.begin(false);
             break;
         case Overlay:{
             auto prefs=m.prefs;prefs.hudVisible=!prefs.hudVisible;
@@ -1610,7 +1673,7 @@ class App {
                    !(mask&DWM_CLOAKED_APP))return 0;
                 auto saved=m;auto oldProbe=probe;auto target=hudTarget;auto deadline=nextDraw;
                 m.pid=GetCurrentProcessId();m.started=GetTickCount64();
-                probe=h;hudTarget={};m.r.count=1;m.r.game.fps=150;m.r.stale=false;
+                probe=h;hudTarget={};m.r.count=m.r.game.count=1;m.r.game.fps=150;m.r.stale=false;
                 m.editor.begin(m.prefs);update(true);
                 RECT grouped{},strip{},restored{};
                 bool ok=IsWindowVisible(hud)&&GetWindowRect(hud,&grouped);
@@ -1722,7 +1785,7 @@ class App {
                 m.pid=GetCurrentProcessId();m.started=GetTickCount64();
                 m.prefs.frames={FpsNow};m.prefs.enabled=false;m.prefs.refresh.displayMs=0;
                 m.prefs.keepOverlay=false;m.prefs.hudVisible=true;m.limited=false;
-                m.r.count=1;m.r.game.fps=150;m.r.stale=false;hudTarget={};
+                m.r.count=m.r.game.count=1;m.r.game.fps=150;m.r.stale=false;hudTarget={};
                 auto show=[&](HWND fg){
                     probe=fg;nextDraw=GetTickCount64()+60000;
                     update();
@@ -2146,7 +2209,7 @@ class App {
             KillTimer(h,exportAnimationId);KillTimer(h,exportNoticeId);
             if(process){CloseHandle(process);process=nullptr;}
             if(hud)DestroyWindow(hud);
-            pm.shutdown();rtss.close();sensors.stop();
+            displayTrace.shutdown();pm.shutdown();rtss.close();sensors.stop();
             PostQuitMessage(0);
             return 0;
         }

@@ -31,10 +31,26 @@ inline Text fmt(const wchar_t* pattern, ...) {
     return buffer;
 }
 inline Text fps(double n) { return n > 0 ? fmt(L"%.1f",n) : L"—"; }
+inline double detailMs(const FrameDetails& d,int col){
+    switch(col){
+    case NativeFps:case NativeMs:return d.nativeMs;
+    case DisplayFps:case DisplayMs:return d.displayMs;
+    case ReflexGame:return d.gameMs;
+    case ReflexPc:return d.pcMs;
+    default:return 0;
+    }
+}
 inline Text metric(const Reading& r,int col,bool active) {
+    if(col>=NativeFps){
+        double ms=detailMs(r.details,col);
+        if(!std::isfinite(ms)||ms<=0)return L"—";
+        if(milliseconds(col))return fmt(L"%.2f",ms);
+        return fmt(L"%.0f",std::floor(1000./ms+.5));
+    }
     if (!r.count) return L"—";
+    // An empty live window carries default values, not a measured 1 FPS.
+    if(active&&(r.stale||!r.game.count)&&col!=FpsAverage&&col!=LongestMs)return L"—";
     if(col==FrameMs){
-        if(active&&r.stale)return L"—";
         double ms=r.game.meanMs;
         return ms>0?fmt(L"%.2f",ms):L"—";
     }
@@ -112,6 +128,7 @@ struct Model {
     SensorPrefs available;
     Mask visibleMask=0;
     bool framesShown=false,hideRecentMs=false;
+    unsigned hiddenDetails=0;
     bool framesReady()const{return r.count&&(!pid||!frameLost);}
     const SensorPrefs& output()const{return limited?available:prefs;}
     const SensorPrefs& hudOutput(){
@@ -130,18 +147,22 @@ struct Model {
         }
         const bool frames=framesReady();
         const bool missingMs=frames&&pid&&r.stale&&prefs.frameVisible(FrameMs);
-        if(!reconfigure&&visibleMask==readable&&framesShown==frames&&hideRecentMs==missingMs)return false;
+        unsigned missing=0;
+        for(auto id:prefs.frames)if(id>=NativeFps&&!(detailMs(r.details,id)>0))missing|=1u<<id;
+        if(!reconfigure&&visibleMask==readable&&framesShown==frames&&hideRecentMs==missingMs&&hiddenDetails==missing)return false;
         available=prefs;
         auto& list=available.order;
         list.erase(std::remove_if(list.begin(),list.end(),[&](auto id){return !(readable&bit(id));}),list.end());
         if(!frames)available.frames.clear();
-        else if(missingMs)available.frames.erase(std::remove(available.frames.begin(),available.frames.end(),FrameMs),available.frames.end());
+        else if(missingMs||missing)available.frames.erase(std::remove_if(available.frames.begin(),available.frames.end(),
+            [&](FrameId id){return (missingMs&&id==FrameMs)||(missing&(1u<<id));}),available.frames.end());
         if(reconfigure||readable!=visibleMask){
             sensorPage=0;
             if(hover>=SensorStart||hover==PrevHw||hover==NextHw)hover=-1;
             if(focus==PrevHw||focus==NextHw)focus=-1;
         }
-        if((frames!=framesShown||missingMs!=hideRecentMs)&&hover>=MetricStart&&hover<SensorStart)hover=-1;
+        if((frames!=framesShown||missingMs!=hideRecentMs||hiddenDetails!=missing)&&hover>=MetricStart&&hover<SensorStart)hover=-1;
+        hiddenDetails=missing;
         visibleMask=readable;framesShown=frames;hideRecentMs=missingMs;
         if(!frames)chart=-1;
         return true;
@@ -170,9 +191,10 @@ struct Model {
         return i==RefreshPanel::ExportNow?canExport():RefreshPanel::enabled(i,pid!=0);
     }
     Box metricBox(int slot)const{
-        int n=int(output().frames.size()),cols=n>4?3:std::max(1,n);
+        int n=int(output().frames.size()),cols=n==9?3:n>=7?4:n>4?3:std::max(1,n);
         auto b=page.dashboard();
-        int step=page.metricHeight()/(n>4?2:1),span=b.w-38;
+        int rows=std::max(1,(n+cols-1)/cols);
+        int step=page.metricHeight()/rows,span=b.w-38;
         return {b.x+19+slot%cols*span/cols,b.y+13+slot/cols*step,span/cols,step};
     }
     // Keep the user's HUD order within each device on the overview.
@@ -485,7 +507,19 @@ class View : private WindowPalette {
             }
             int x=b.x+19,w=b.w-37;
             auto v=metric(m.r,id,m.pid!=0);
-            Text name=CompactHud::label(id);if(id>=FrameMs)name+=L" (ms)";
+            Text name=CompactHud::label(id);
+            if(b.h<50){
+                int space=b.w-24;
+                int number=std::min(space/2,std::max(37,int(v.size())*10));
+                int suffix=milliseconds(id)&&v!=L"—"?19:0;
+                if(space-number-suffix<46)number=space-46-suffix;
+                int digits=std::clamp(number*17/std::max(30,int(v.size())*10),11,18);
+                text(name,b.x+12,b.y,space-number-suffix-2,b.h,b.w<170?10:12,soft,1);
+                text(v,b.x+12+space-number-suffix,b.y,number,b.h,digits,tone,2,DT_RIGHT);
+                if(suffix)text(L"ms",b.x+b.w-30,b.y,20,b.h,10,soft,0,DT_RIGHT);
+                continue;
+            }
+            if(milliseconds(id))name+=L" (ms)";
             if(multiRow&&b.w<250){
                 text(name,b.x+13,b.y+2,b.w-26,21,12,soft,1);
                 text(v,b.x+13,b.y+19,b.w-26,b.h-21,21,tone,2);
@@ -529,8 +563,12 @@ class View : private WindowPalette {
         rect(47,top,d.w-46,1,gridLine);
         text(tr(L"帧时间峰值",L"Frame time peaks"),48,top+1,english()?134:107,38,14,onDark,1);
         bool hint=exportHint(m,top+4);
-        if(!hint||d.w>=848)
-            text(tr(L"近 12 秒   ·   每 100 ms 取峰值",L"Last 12 seconds   ·   Peak per 100 ms"),english()?197:163,top+1,300,38,12,soft);
+        if(!hint||d.w>=848){
+            auto note=(m.prefs.frameVisible(Fps1)||m.prefs.frameVisible(Fps01))?
+                fmt(tr(L"近 12 秒   ·   Low 统计 %u 秒",L"Last 12 s   ·   Low window %u s"),m.prefs.refresh.lowSeconds):
+                Text(tr(L"近 12 秒   ·   每 100 ms 取峰值",L"Last 12 seconds   ·   Peak per 100 ms"));
+            text(note,english()?197:163,top+1,300,38,12,soft);
+        }
         if(!m.framesReady()){
             int center=area.y+area.h/2-40;
             waitingGlyph(d.x+d.w/2,center);

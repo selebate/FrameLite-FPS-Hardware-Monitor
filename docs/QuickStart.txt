@@ -1,9 +1,10 @@
-FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64  |  v0.1.0-preview.4
+FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64  |  v0.1.0-preview.5
 
 简体中文  ·  English below
 
 主窗口和游戏浮窗每次启动时都会跟随当前用户的 Windows 显示语言。中文环境下显示简体中文，其他环境下显示英语。
 
+升级前请先导出要保留的记录、退出旧版，再将原来的 FrameLite.ini 复制到新版程序旁。六个新增读数默认关闭。
 程序未签名，请先确认来源并核对运行包的 SHA-256，再启动或授权。
 
 1. 将整个 ZIP 解压到可写的本地文件夹，保留 vendor 目录。
@@ -23,12 +24,13 @@ FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Win
 可选的“OLED 像素微移”只让游戏浮窗每 2 分钟移动 1 像素，主窗口不动。
 浮窗设置即时生效并自动保存。拖动时，松开鼠标保存最终结果。按 Esc 或点“返回概览”会保留修改。
 点击右上角“皮肤”，先选“全部”“主界面”或“游戏浮窗”，再选“经典”“液态玻璃”“深海”或“暖陶”。点卡片即切换并保存，面板保持打开。点 ×、按 Esc 或点面板外部关闭后，皮肤选择仍会保留。
-更改“采集设置”中的来源、记录时长或刷新间隔后，点“应用更改”保存，或点“取消”放弃。点“帧率与记录”旁的“数据源帮助”查看硬件读数来源。
+更改“采集设置”中的来源、Low 统计时长、记录时长或刷新间隔后，点“应用更改”保存，或点“取消”放弃。点“帧率与记录”旁的“数据源帮助”查看帧率、延迟和硬件读数的来源。
 
 首页待机时，硬件预览常规间隔至少为 5 秒。游戏探测和监控时恢复设定间隔。
 没有帧率时，仍可查看可用硬件读数。可用项目取决于硬件、驱动和权限。
-两项 Low 使用最近 1 秒的帧间隔。在这一秒内不足 200 个间隔时，两项往往相同。
-内置路径统计应用提交帧，不保证包括帧生成产生的全部显示帧。
+在“采集设置 → Low 统计时长”选择 1、10、30 或 60 秒，点“应用更改”。默认为 1 秒。窗口中不足 200 个间隔时，两项 Low 取同一帧。
+在“悬浮窗 → 显示项目 → 帧率”分别勾选原生和生成后的 FPS、帧时间及 Reflex 游戏或 PC 延迟。这些额外项目仅支持内置采集，默认关闭。
+原生帧率需要游戏的 Reflex 标记，输出帧率只计 Windows 能追踪的显示帧。游戏延迟取模拟开始至提交，PC 延迟还需匹配输入与显示事件。基础 FPS、Low 和 CSV 仍沿用原有来源。
 
 重复启动会尝试唤回已有窗口。配置保存在同目录 FrameLite.ini。
 概览的“结束时导出”默认关闭，可随时切换，程序会记住选择。开启后，停止监控、游戏退出、切换游戏或采集中关闭 FrameLite 都会自动导出本段有效帧记录。没有新帧时不会自动生成文件。
@@ -41,6 +43,7 @@ English · Quick start
 
 At each launch, FrameLite checks your Windows display language. The window and HUD use Simplified Chinese for all Chinese variants and English otherwise.
 
+Upgrading? Export any recordings you need, exit the previous version and copy FrameLite.ini next to the new executable. The six new readings are off by default.
 The executable is unsigned. Verify the package source and matching SHA-256 checksum before running it or granting administrator access.
 
 1. Extract the entire ZIP to a writable local folder. Keep the vendor folder beside FrameLite.exe.
@@ -56,12 +59,14 @@ Turn on Keep HUD visible to keep readings on the game's display when you switch 
 Optional OLED pixel shift moves only the HUD, one physical pixel every two minutes.
 Overlay settings take effect immediately and save automatically. When dragging, release the mouse to save the result. Press Esc or select Overview to leave the editor and keep your changes.
 Open Skins in the top right. Choose Both, Window or Overlay, then select Classic, Liquid Glass, Midnight or Terracotta. Selecting a card switches and saves the skin immediately. The picker stays open. Click ×, press Esc or click outside to close it and keep your choices.
-On the Capture page, use Apply to save changes to the frame source, recording window or refresh rates, or Cancel to discard them. Select Sources beside Frame rate and recording for sensor details.
+On the Capture page, use Apply to save changes to the frame source, Low window, recording window or refresh rates, or Cancel to discard them. Select Sources beside Frame rate and recording for frame, latency and sensor details.
 
 The regular hardware preview interval is at least five seconds while Overview is idle. Probing or monitoring a game restores the configured interval.
 
 The built-in FPS collector uses Windows ETW. Some systems require administrator access. You can also use an existing RTSS session. Without a frame source, you can still view available hardware readings.
-Both lows use the last second of frame intervals. Below 200 intervals they use the same slowest frame. Application submissions may omit generated frames.
+Under Capture → Low window, select 1, 10, 30 or 60 seconds and click Apply. The default is 1 second. Below 200 intervals both lows use the same slowest frame.
+Select native or displayed FPS, either frame time, Reflex game latency and Reflex PC latency independently in Overlay → Metrics → FPS. These optional readings require built-in capture and are off by default.
+Native FPS requires game markers. Displayed FPS counts frames Windows can track. Game latency runs from simulation start to Present. PC latency also requires tagged inputs and matching display events. Current FPS, both lows and CSV keep using your original frame source.
 
 Auto CSV in Overview is off by default. FrameLite remembers your choice. Turn it on to save frame data when you stop monitoring, switch games, the game exits or you close FrameLite during capture. Automatic export skips recordings with no new frames.
 Enable Auto CSV before the capture ends. If you have already stopped, choose Capture → Export now before exiting. FrameLite closes without a routine export prompt. You can retry failed writes.

@@ -58,9 +58,18 @@ void boundaries() {
     expect(s.read(false).game, 0, 1000, 1, 1, 1);
     for (int i = 0; i < 219; ++i) s.add(i == 82 ? 91000 : 4167);
     expect(s.read(false).game, 219, (91 + 218 * 4.167) / 219, 219, 21, 11);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2050));
+    const auto lastBatch=s.read(true,false,true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const auto delayed=s.read(true,false,true);
+    check(!delayed.stale&&delayed.game.count==lastBatch.game.count&&delayed.game.fps==lastBatch.game.fps&&
+          delayed.game.one==lastBatch.game.one&&delayed.game.tenth==lastBatch.game.tenth,
+          "an ETW batch delay keeps the most recent measurements");
+    check(!s.read(true,false,false).game.count,"non-batched input still expires after one second");
+    std::this_thread::sleep_for(std::chrono::milliseconds(950));
     const auto idle = s.read(true);
     check(idle.stale, "stale after two seconds");
+    const auto expired=s.read(true,false,true);
+    check(expired.stale&&!expired.game.count,"stale ETW capture expires without inventing samples");
     expect(idle.game, 0, 1000, 1, 1, 1);
     expect(s.read(false).game, 219, (91 + 218 * 4.167) / 219, 219, 21, 11);
     s.add(4167); // the idle read must not remove frames from a delayed batch
@@ -82,6 +91,60 @@ void tailSizes() {
                ones[j], n < 2000 ? 125 : 167);
         ++j;
     }
+}
+
+void selectableLows(){
+    Stats s(120);
+    Values source;
+    for(int i=0;i<22000;++i){
+        uint32_t us=i%777==0?40900:i%111==0?12300:4010+(i%3);
+        s.add(us);source.push_back(us);
+    }
+    auto original=s.frames();
+    for(int step=0;step<2;step++){
+        auto fast=s.read(false);
+        for(unsigned seconds:{60u,1u,30u,10u,1u,0u,11u}){
+            Values sample;uint64_t sum=0;
+            for(auto i=source.rbegin();i!=source.rend()&&sum<=1000000ull*(fl::validLowSeconds(seconds)?seconds:1);++i){
+                sample.push_back(*i);sum+=*i;
+            }
+            std::sort(sample.rbegin(),sample.rend());
+            auto tail=[&](size_t divisor){
+                const size_t n=(std::max)(size_t(1),sample.size()/divisor);
+                auto us=std::accumulate(sample.begin(),sample.begin()+n,uint64_t(0));
+                return int(std::round(1000000.*n/double(us)));
+            };
+            const auto actual=s.read(false,ReadOptions{false,false,true,seconds});
+            expect(actual.game,fast.game.count,fast.game.meanMs,fast.game.fps,tail(100),tail(1000));
+            const auto live=s.read(true,ReadOptions{false,false,true,seconds},true);
+            const auto cached=s.read(true,ReadOptions{false,false,true,seconds},true);
+            check(live.game.one==cached.game.one&&live.game.tenth==cached.game.tenth,"stable Low snapshots");
+            check(s.frames()==original,"selecting a Low window preserves all exported intervals");
+        }
+        s.clear();source.clear();
+        for(int j=0;j<40;++j){s.add(10000);source.push_back(10000);}
+        original=s.frames();
+    }
+    s.clear();
+    for(int i=0;i<1000;++i)s.add(i==99?80000:10000);
+    for(unsigned sec:{1u,60u,1u,30u,1u}){
+        auto live=s.read(true,ReadOptions{false,false,true,sec},true);
+        check(live.game.fps==100&&live.game.one==(sec==1?100:59)&&live.game.tenth==(sec==1?100:13),
+              "switching the Low period invalidates only the Low cache");
+    }
+    // One full 60 s CSV and an inclusive 60 s Low snapshot have different
+    // boundaries. Check the oldest frame even after several compactions.
+    Stats edge(60);
+    for(int i=0;i<50000;++i)edge.add(10000);
+    edge.add(100000);
+    for(int i=0;i<6000;++i)edge.add(10000);
+    check(edge.read(false,ReadOptions{false,false,true,60}).game.tenth==40&&edge.frames().size()==6000,
+          "60 s boundary counted exactly once in Low with independent CSV length");
+    for(int i=0;i<9;++i)edge.add(10000);
+    check(edge.read(true,ReadOptions{false,false,true,60},true).game.tenth==40,"last completed source tick");
+    edge.add(10000);
+    check(edge.read(true,ReadOptions{false,false,true,60},true).game.tenth==100,"expiration of the 60 s outlier");
+    std::puts("Low windows: 1/10/30/60 s, full-sort reference, live changes, cold start and CSV isolation passed.");
 }
 
 void spike() {
@@ -187,6 +250,7 @@ int main() {
         const auto drop=delayed.read(false);
         check(drop.game.one==111&&drop.game.tenth==71,"exact two-frame tail at 200");
     }
+    selectableLows();
     tailSizes();
     spike();
     replay();

@@ -277,12 +277,17 @@ internal static class RefreshUI
         Check(File.ReadAllText(Ini) == saved, "Cancel wrote settings");
         Open(); Fields("250", "3000");
         Click(501, 473); Fields("1000", "3000"); // change only the first row
-        Click(809, 329); Fields("1000", "3000"); // window length is independent
+        Click(750, 287);  // 30-second Low, independent of recording window
+        Click(809, 337); Fields("1000", "3000"); // window length is independent
         Set(Frame, "375"); Set(Hardware, "1750");
         Fields("375", "1750");
         Check(File.ReadAllText(Ini)==saved, "Editing a draft changed the saved settings");
         Save(375, 1750);
         Check(File.ReadAllText(Ini).Contains("PeriodIndex=2"), "300-second window not applied");
+        Check(File.ReadAllText(Ini).Contains("LowSeconds=30"),"30-second Low was not applied");
+        Open();
+        Click(825, 287);Click(693, 667);Closed();
+        Check(File.ReadAllText(Ini).Contains("LowSeconds=30"),"Low window cancel wrote settings");
         Console.WriteLine("Presets, invalid inputs, cancel and custom 375/1750 ms passed.");
     }
     private static void CapturePages(bool english)
@@ -303,12 +308,14 @@ internal static class RefreshUI
         CapturePages(false);
         Open(); Fields("375", "1750");
         Click(804, 403); Fields("1000", "1000");
-        Click(707, 329); Fields("1000", "1000");
+        Click(588, 287); // restore one-second Low
+        Click(707, 337); Fields("1000", "1000");
         Save(0, 1000);
         Check(File.ReadAllText(Ini).Contains("PeriodIndex=1"), "120-second window not applied");
+        Check(File.ReadAllText(Ini).Contains("LowSeconds=1\r\n"),"One-second Low was not restored");
         Open(); Fields("1000", "1000");
         Click(693, 667); Closed();
-        Console.WriteLine("Restart, both rendered fields and restore defaults 0/1000 passed.");
+        Console.WriteLine("Restart, both rendered fields, independent Low window and restore defaults 0/1000 passed.");
         Console.WriteLine("Windows display language, retired INI override, Chinese/English titles, live fields and draft isolation passed.");
         int id=bench.Id;
         IntPtr result;

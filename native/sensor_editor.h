@@ -37,7 +37,9 @@ struct SensorEditor {
     std::wstring query;
     bool isFrame()const{return frame;}
     int count()const{return frame?int(draft.frames.size()):int(draft.order.size());}
-    int available()const{return std::min(int(Rows),matched-offset);}
+    int listRows()const{return group==FramesTab?int(FrameCount):int(Rows);}
+    int listStep()const{return Rows*Step/listRows();}
+    int available()const{return std::min(listRows(),matched-offset);}
     int key(int row)const{return keys[offset+row];}
     SensorId id(int row)const{return SensorId(key(row)-FrameCount);}
     static std::wstring normalize(const std::wstring& str){
@@ -88,7 +90,7 @@ struct SensorEditor {
             // The "selected" view mirrors the HUD, including user sorting.
             for(auto f:draft.frames)keys[matched++]=int(f);
             for(int i=0;i<layout.count();++i)keys[matched++]=FrameCount+int(layout.items[i]);
-            offset=std::clamp(offset,0,std::max(0,matched-Rows));
+            offset=std::clamp(offset,0,std::max(0,matched-listRows()));
             return;
         }
         const auto find=normalize(query);
@@ -102,23 +104,23 @@ struct SensorEditor {
             for(int i=start;i<end;++i)append(FrameCount+i,groupId);
         };
         addRange(GpuLoad,SensorCount,GpuTab);addRange(CpuLoad,RamUsed,CpuTab);addRange(RamUsed,GpuLoad,RamTab);
-        offset=std::clamp(offset,0,std::max(0,matched-Rows));
+        offset=std::clamp(offset,0,std::max(0,matched-listRows()));
     }
     void filter(std::wstring q){query=std::move(q);group=AllTab;offset=0;focus=hover=-1;rebuild();}
-    void scrollList(int delta){offset=std::clamp(offset+delta,0,std::max(0,matched-Rows));hover=focus=-1;}
+    void scrollList(int delta){offset=std::clamp(offset+delta,0,std::max(0,matched-listRows()));hover=focus=-1;}
     // The thumb shares geometry with hit testing. A larger hit target makes
     // it easy to grab without accidentally toggling the adjacent sensor.
     static constexpr EditorBox track{320,Top,13,Rows*Step};
     EditorBox thumb()const{
-        if(matched<=Rows)return {};
-        int height=MulDiv(track.h,Rows,matched);
-        return {325,track.y+MulDiv(offset,track.h-height,matched-Rows),5,height};
+        if(matched<=listRows())return {};
+        int height=MulDiv(track.h,listRows(),matched);
+        return {325,track.y+MulDiv(offset,track.h-height,matched-listRows()),5,height};
     }
     bool dragScrollBar(int y){
-        if(matched<=Rows)return false;
+        if(matched<=listRows())return false;
         const int travel=track.h-thumb().h;
         const int top=std::clamp(y-track.y-scrollGrip,0,travel);
-        const int next=MulDiv(top,matched-Rows,travel);
+        const int next=MulDiv(top,matched-listRows(),travel);
         if(next==offset)return false;
         offset=next;
         return true;
@@ -170,7 +172,7 @@ struct SensorEditor {
             group=deviceOf(sensor);
         }
         frame=k<FrameCount;active=pos;query.clear();offset=0;rebuild();align();
-        for(int j=0;j<matched;++j)if(keys[j]==k){offset=std::clamp(j-Rows/2,0,std::max(0,matched-Rows));break;}
+        for(int j=0;j<matched;++j)if(keys[j]==k){offset=std::clamp(j-listRows()/2,0,std::max(0,matched-listRows()));break;}
     }
     int cols()const{return std::max(1,layout.columns);}
     int hwRows()const{return (395-hwTop())/rowStep();}
@@ -327,13 +329,13 @@ struct SensorEditor {
             const int n=std::max(1,draft.frameCols()),p=i-Right,pitch=440/n;
             return {415+p%n*pitch,182+p/n*37,pitch-3,35};
         }
-        if(i>=Left)return {26,Top+(i-Left)*Step,matched>Rows?track.x-26:305,Step};
+        if(i>=Left)return {26,Top+(i-Left)*listStep(),matched>listRows()?track.x-26:305,listStep()};
         return controls[i];
     }
     int hit(int x,int y) const {
         for(int i=0;i<ControlCount;++i)if(box(i).contains(x,y))return enabled(i)?i:-1;
-        if(matched>Rows&&track.contains(x,y))return ScrollBar;
-        if(y>=Top&&y<Top+Step*available()&&x>=26&&x<331)return Left+(y-Top)/Step;
+        if(matched>listRows()&&track.contains(x,y))return ScrollBar;
+        if(y>=Top&&y<Top+listStep()*available()&&x>=26&&x<331)return Left+(y-Top)/listStep();
         for(int i=0;i<int(draft.frames.size());++i)if(box(Right+i).contains(x,y))return Right+i;
         for(int i=0;i<shown();++i)if(box(HardwareRight+i).contains(x,y))return HardwareRight+i;
         return -1;
@@ -375,7 +377,7 @@ struct SensorEditor {
                     if(deviceOf(layout.items[j])==i){active=j;break;}
             }
         }else if(i==PrevPage||i==NextPage)scroll((i==PrevPage?-1:1)*(draft.singleRow?1:hwRows()));
-        else if(i==PrevList||i==NextList)scrollList(i==PrevList?-Rows:Rows);
+        else if(i==PrevList||i==NextList)scrollList(i==PrevList?-listRows():listRows());
         else if(i==Up||i==Down)moveTo(active+(i==Up?-1:1));
         else if(i==Remove)toggle(frame?int(draft.frames[active]):FrameCount+int(layout.items[active]));
         else if(i>=Compact&&i<=Relaxed)draft.spacing=i-Compact;

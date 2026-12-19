@@ -371,6 +371,12 @@ void CALLBACK EventRecordCallback(EVENT_RECORD* pEventRecord)
             return;
         }
     }
+    if constexpr (IS_REALTIME_SESSION) {
+        if (session->mAuxEvent && hdr.ProviderId == session->mAuxProvider &&
+            session->mPMConsumer->IsProcessTrackedForFiltering(hdr.ProcessId)) {
+            session->mAuxEvent(session->mAuxContext, pEventRecord);
+        }
+    }
 }
 
 template<bool... Ts>
@@ -430,7 +436,7 @@ ULONG PMTraceSession::Start(
         sessionProps.Wnode.ClientContext = mTimestampType;          // Clock resolution to use when logging the timestamp for each event
         sessionProps.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
         if (sessionGuid != nullptr) sessionProps.Wnode.Guid = *sessionGuid;
-        sessionProps.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;      // We have a realtime consumer, not writing to a log file
+        sessionProps.LogFileMode = LiveMode;
         sessionProps.LoggerNameOffset = offsetof(TraceProperties, mSessionName);  // Location of session name; will be written by StartTrace()
 
         auto status = StartTraceW(&mSessionHandle, sessionName, &sessionProps);

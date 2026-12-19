@@ -3,6 +3,21 @@
 #include <cstdio>
 #include <cassert>
 using namespace fl;
+// Reproducible public example. Compute the chart, both lows and the recording
+// summary from one synthetic stream, independent of any real game or profile.
+static Reading frameExample(){
+    Stats data(120);
+    for(unsigned i=0;i<15000;++i){
+        const auto us=8100+(i*139)%460;
+        const auto age=14999-i;
+        data.add(age==510?24300:age==1107?19800:age==2781?21600:
+                 age%241==43?13100:age%79==27?10400:us);
+    }
+    auto out=data.read(false,ReadOptions{true,true,true,30});
+    out.details={1000./60,1000./120,11.40,24.80};
+    assert(out.game.one>out.game.tenth&&out.game.tenth>0&&out.count>14000);
+    return out;
+}
 static void renderLanguage(Language language){
     setLanguage(language);
     Model m;
@@ -36,6 +51,23 @@ static void renderLanguage(Language language){
         };
         m.prefs=sample;m.editor.open=false;
         paint(L"home");
+        m.r=frameExample();
+        m.prefs.refresh.lowSeconds=30;
+        m.prefs.frames={NativeFps,DisplayFps,Fps1,Fps01,NativeMs,DisplayMs,ReflexGame,ReflexPc};
+        m.prefs.exportOnEnd=true;
+        paint(L"overview");
+        m.prefs.singleRow=true;m.prefs.enabled=false;
+        m.prefs.frames={NativeFps,NativeMs,DisplayFps,DisplayMs,ReflexGame,ReflexPc};
+        paint(L"frame-strip",true);
+        m.prefs.singleRow=false;m.prefs.enabled=true;
+        m.prefs.frames.clear();
+        for(int i=0;i<FrameCount;++i)m.prefs.frames.push_back(FrameId(i));
+        paint(L"compare");paint(L"compare-hud",true);
+        m.page={600,700};paint(L"compare-small");m.page={};
+        m.editor.begin(m.prefs);m.editor.change(SensorEditor::FramesTab);paint(L"channels");
+        m.editor.open=false;m.prefs.singleRow=true;paint(L"channels-row",true);
+        m.prefs=sample;m.r=reading;
+        m.rate.begin(m.prefs.refresh);paint(L"capture");m.rate.open=false;
         m.prefs.exportOnEnd=true;
         paint(L"auto-export");
         m.skin.begin();paint(L"skins-classic");

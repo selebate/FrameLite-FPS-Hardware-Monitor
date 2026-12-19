@@ -116,7 +116,7 @@ void drawEditor(const Model& m){
     };
     auto frameValue=[&](FrameId id){
         auto t=metric(m.r,id,m.pid!=0);
-        if(t!=L"—"&&id>=FrameMs)t+=L" ms";
+        if(t!=L"—"&&milliseconds(id))t+=L" ms";
         return t;
     };
     editorTitle(m);
@@ -153,18 +153,28 @@ void drawEditor(const Model& m){
                 int k=e.key(j);bool isFrame=k<FrameCount,on=e.checked(k);
                 auto id=isFrame?CpuLoad:e.id(j);
                 auto v=isFrame?frameValue(FrameId(k)):m.samples.data[id].display(id);
+                if((k==Fps1||k==Fps01)&&!d.frameVisible(Fps1)&&!d.frameVisible(Fps01))
+                    v=tr(L"按需计算",L"On demand");
+                if(isFrame&&k>=NativeFps&&v==L"—"){
+                    if(m.rtssSource())v=tr(L"需内置采集",L"Built-in only");
+                    else if(!on)v=tr(L"按需采集",L"On demand");
+                    else if(!m.pid)v=tr(L"等待游戏",L"Waiting");
+                    else if(k==ReflexPc)v=tr(L"等输入标记",L"Need ping");
+                    else if(k==DisplayFps||k==DisplayMs)v=tr(L"等显示事件",L"Waiting");
+                    else v=tr(L"等 Reflex",L"Need Reflex");
+                }
                 if(!isFrame&&!m.samples.data[id].valid())v=m.samples.provider(id);
                 bool linked=e.keyAt(e.hover)==k||e.keyAt(e.focus)==k;
                 bool selected=e.activeKey()==k&&e.slot()>=0;
                 if(selected||linked)rect(b.x,b.y,b.w-6,b.h,linked?pale:mix(bg,pale,62));
                 if(selected)rect(b.x,b.y+4,3,b.h-8,accent);
-                roundBox(39,b.y+10,16,16,4,on?accent:bg,on?accent:offTrack);
-                if(on)text(L"\uE73E",39,b.y+9,16,18,12,onAccent,3,DT_CENTER);
+                roundBox(39,b.y+b.h/2-8,16,16,4,on?accent:bg,on?accent:offTrack);
+                if(on)text(L"\uE73E",39,b.y+b.h/2-9,16,18,12,onAccent,3,DT_CENTER);
                 const int split=english()?220:209;
                 text(isFrame?frameName(FrameId(k)):sensorName(id),66,b.y,split-67,b.h,13,selected?accent:ink,selected?1:0);
                 text(v,split,b.y,315-split,b.h,12,!isFrame&&!m.samples.data[id].valid()?warning:muted,0,DT_RIGHT);
             }
-            if(e.matched>E::Rows){
+            if(e.matched>e.listRows()){
                 auto b=e.thumb();
                 if(hot(E::ScrollBar))roundBox(b.x,E::track.y,b.w,E::track.h,2,panel);
                 roundBox(b.x,b.y,b.w,b.h,2,hot(E::ScrollBar)?accent:offTrack);
@@ -236,7 +246,16 @@ void drawEditor(const Model& m){
         if(e.slot()>=0){
             Text title=e.frame?frameName(d.frames[e.active]):sensorName(e.layout.items[e.active]);
             text(title,360,416,155,41,13,ink,1);
-            text(e.frame?tr(L"帧率",L"FPS"):m.samples.provider(e.layout.items[e.active]),505,416,111,41,12,muted,0,DT_RIGHT);
+            auto frameSource=[&]()->Text{
+                auto id=d.frames[e.active];
+                if(id==DisplayFps||id==DisplayMs)return tr(L"显示事件",L"Display ETW");
+                if(id==ReflexGame)return tr(L"模拟到提交",L"Sim → Present");
+                if(id==ReflexPc)return tr(L"含输入采样",L"PC latency");
+                if(id==NativeFps||id==NativeMs)return L"Reflex";
+                if(id==Fps1||id==Fps01)return fmt(tr(L"近 %u 秒",L"Last %u s"),d.refresh.lowSeconds);
+                return tr(L"提交帧",L"Submissions");
+            };
+            text(e.frame?frameSource():m.samples.provider(e.layout.items[e.active]),510,416,106,41,12,muted,0,DT_RIGHT);
         }else text(tr(L"选择预览中的读数即可调整顺序",L"Select a preview metric to move it."),360,416,260,41,13,muted);
         bool crossUp=!e.frame&&e.enabled(E::Up)&&deviceOf(e.layout.items[e.active])!=deviceOf(e.layout.items[e.active-1]);
         bool crossDown=!e.frame&&e.enabled(E::Down)&&deviceOf(e.layout.items[e.active])!=deviceOf(e.layout.items[e.active+1]);

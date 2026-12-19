@@ -1,6 +1,8 @@
 # Intel PresentMon 2.3.1
 
-FrameLite also adds an optional session GUID parameter to PMTraceSession::Start in PresentMonTraceSession.hpp and .cpp. This identifies its own live ETW session during crash recovery. Offline playback and provider selection are unchanged.
+FrameLite adds an optional session GUID parameter to PMTraceSession::Start in PresentMonTraceSession.hpp and .cpp. This identifies its own live ETW session during crash recovery. Live sessions use Windows' independent session mode to isolate event write failures in other loggers and explicitly stop at hybrid shutdown. Offline playback and PresentMon's built-in provider selection are unchanged.
+
+These two files also expose an optional live event callback for one auxiliary provider, limited to tracked processes. FrameLite enables the NVIDIA PCL provider from its own controller only when a selected metric needs it. Marker decoding and correlation live in FrameLite's native headers. See NVIDIA's [Streamline markers](https://github.com/NVIDIA-RTX/Streamline/blob/main/include/sl_pcl.h), [PC latency measurement guide](https://developer.nvidia.com/blog/understanding-and-measuring-pc-latency/) and the [provider identifier](https://github.com/GameTechDev/PresentMon/blob/main/PresentData/ETW/Nvidia_PCL.h). No NVIDIA SDK binaries are distributed with FrameLite.
 
 FrameLite builds the PresentData collection and analysis code from [GameTechDev/PresentMon v2.3.1](https://github.com/GameTechDev/PresentMon/tree/717c5bf14e80a4a06b70cd16415ae8d40a7ce201/PresentData) with the corresponding CommonUtilities hash and type headers. See [LICENSE.txt](./LICENSE.txt). Keep this copyright and license notice when redistributing.
 

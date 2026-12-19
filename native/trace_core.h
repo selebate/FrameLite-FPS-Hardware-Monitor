@@ -8,6 +8,7 @@
 #include <string>
 #include <PresentMonTraceConsumer.hpp>
 #include <PresentMonTraceSession.hpp>
+#include "reflex_events.h"
 
 namespace fl {
 // ETW names are machine-wide. The lock and identity both scope recovery to
@@ -15,9 +16,10 @@ namespace fl {
 struct TraceIdentity {
     std::wstring name;
     GUID guid;
-    explicit TraceIdentity(DWORD desktop)
-        : name(L"FrameLite.PresentData.Session."+std::to_wstring(desktop)),
+    explicit TraceIdentity(DWORD desktop,bool screen=false)
+        : name((screen?L"FrameLite.DisplayData.Session.":L"FrameLite.PresentData.Session.")+std::to_wstring(desktop)),
           guid{0x817a4003,0xd2c7,0x4681,{0x85,0xda,0xb3,0x45,0,0,0,0}} {
+        if(screen)++guid.Data1;
         for(int i=0;i<4;++i)guid.Data4[4+i]=BYTE(desktop>>(8*i));
     }
     struct Properties {
@@ -63,8 +65,11 @@ class TraceCore {
     std::vector<ProcessEvent> processes_;
     std::vector<std::shared_ptr<PresentEvent>> presents_;
     bool opened_=false, firstEvent_=true;
+    const bool screen_;
+    bool markers_=false;
+    pcl::Queue markerQueue_;
 public:
-    TraceCore()=default;
+    explicit TraceCore(bool screen=false):screen_(screen){}
     TraceCore(const TraceCore&)=delete;
     TraceCore& operator=(const TraceCore&)=delete;
     ~TraceCore(){stop();}
@@ -84,9 +89,14 @@ public:
         else{
             DWORD desktop=0;
             if(!ProcessIdToSessionId(GetCurrentProcessId(),&desktop))return GetLastError();
-            TraceIdentity id(desktop);
+            TraceIdentity id(desktop,screen_);
+            if(!screen_){
+                session_.mAuxProvider=pcl::provider;
+                session_.mAuxContext=&markerQueue_;
+                session_.mAuxEvent=pcl::Queue::receive;
+            }
             SetLastError(ERROR_SUCCESS);
-            liveLock_=CreateMutexW(nullptr,FALSE,L"Local\\FrameLite.PresentData.Owner");
+            liveLock_=CreateMutexW(nullptr,FALSE,screen_?L"Local\\FrameLite.DisplayData.Owner":L"Local\\FrameLite.PresentData.Owner");
             if(!liveLock_)return GetLastError();
             if(GetLastError()==ERROR_ALREADY_EXISTS){stop();return ERROR_BUSY;}
             rc=id.open([&]{return session_.Start(nullptr,id.name.c_str(),&id.guid);},
@@ -104,6 +114,14 @@ public:
     uint64_t frequency() const { return static_cast<uint64_t>(session_.mTimestampFrequency.QuadPart); }
     void include(DWORD pid){ consumer_.AddTrackedProcessForFiltering(pid); }
     void exclude(DWORD pid){ consumer_.RemoveTrackedProcessForFiltering(pid); }
+    // Called only by the controller thread. A provider error affects auxiliary
+    // metrics alone and must never force a switch to RTSS.
+    void markers(bool enable){
+        if(screen_||markers_==enable||!opened_||!liveLock_)return;
+        const auto command=enable?EVENT_CONTROL_CODE_ENABLE_PROVIDER:EVENT_CONTROL_CODE_DISABLE_PROVIDER;
+        if(EnableTraceEx2(session_.mSessionHandle,&pcl::provider,command,TRACE_LEVEL_VERBOSE,0,0,0,nullptr)==ERROR_SUCCESS)
+            markers_=enable;
+    }
     void flushFirstBatch(){
         // Best effort only. A failed flush leaves normal ETW delivery intact.
         if(opened_&&liveLock_)TraceIdentity::flush(session_,liveGuid_,ControlTraceW);
@@ -115,15 +133,29 @@ public:
         return ProcessTrace(&handle,1,nullptr,nullptr);
     }
     void stop(){
-        if(opened_){session_.Stop();opened_=false;}
+        if(opened_){markers(false);session_.Stop();opened_=false;}
         if(liveLock_){CloseHandle(liveLock_);liveLock_=nullptr;}
     }
     template<class F> void drainAll(F callback){
         processes_.clear();
         consumer_.DequeueProcessEvents(processes_);
         consumer_.DequeuePresentEvents(presents_);
+        if(session_.mAuxEvent)markerQueue_.drain(callback);
         for(const auto& event:presents_){
             if(!event||!event->PresentStartTime)continue;
+            if(screen_||(liveLock_&&consumer_.mTrackDisplay)){
+                if(event->IsLost||event->PresentFailed){
+                    callback(Submission{event->ProcessId,event->SwapChainAddress,event->PresentStartTime,
+                                        true,EventKind::Shown,event->ThreadId,event->PresentStartTime});
+                }else if(event->FinalState==PresentResult::Presented){
+                    for(const auto& sample:event->Displayed){
+                        if(sample.first!=FrameType::Repeated&&sample.second>=event->PresentStartTime)
+                            callback(Submission{event->ProcessId,event->SwapChainAddress,sample.second,
+                                                false,EventKind::Shown,event->ThreadId,event->PresentStartTime});
+                    }
+                }
+                if(screen_)continue;
+            }
             // PresentData marks all records queued at the first completion lost.
             // With display tracking off a successful, matched DXGI/D3D9 Start/Stop
             // still has a usable starting timestamp. Only allow it as time zero.
@@ -131,19 +163,24 @@ public:
                 event->Runtime!=Runtime::Other && event->TimeInPresent>0 &&
                 event->FinalState==PresentResult::Presented && !event->PresentFailed;
             firstEvent_=false;
-            callback(event->ProcessId,event->SwapChainAddress,event->PresentStartTime,
-                     event->PresentFailed||(event->IsLost&&!baseline));
+            callback(Submission{event->ProcessId,event->SwapChainAddress,event->PresentStartTime,
+                                event->PresentFailed||(event->IsLost&&!baseline)});
         }
         presents_.clear();
     }
     template<class F> void drain(F callback){
-        drainAll([&](DWORD pid,uint64_t chain,uint64_t at,bool gap){
-            if(pid==pid_)callback(chain,at,gap);
+        drainAll([&](const Submission& s){
+            if(s.pid==pid_&&s.kind==EventKind::Submit)callback(s.chain,s.time,s.gap);
         });
     }
     // Only query these after the consumer has stopped and joined.
     bool lost()const {
         return session_.mNumBuffersLost||session_.mNumEventsLost||consumer_.mNumOverflowedPresents;
     }
+};
+// Display correlation is optional. Starting/stopping it never interrupts
+// the lightweight capture, its history, Low measurements or the CSV.
+struct DisplayCore : TraceCore {
+    DisplayCore():TraceCore(true){}
 };
 }

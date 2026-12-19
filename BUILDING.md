@@ -2,7 +2,7 @@
 
 [项目说明](README.md) · [使用手册](docs/USAGE.md) · [Build instructions in English](README.en.md#build-from-source)
 
-如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.4/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
+如果你下载的是 [Windows x64 运行包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-windows-x64.zip)，完整解压后可以直接运行 `FrameLite.exe`，无需编译。以下步骤适用于[双语版源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-source.zip)或完整源码目录。简体中文和英语内置于同一个 EXE 中，无需下载语言包。
 
 FrameLite 每次启动都读取当前用户的 Windows 显示语言。中文环境显示简体中文，其他环境显示英语。[窗口布局](docs/USAGE.md#语言与窗口布局)随尺寸变化，[皮肤](docs/USAGE.md#皮肤选择)与悬浮窗设置即时生效并自动保存，支持[单行拖动排序](docs/images/single-order.png)。[采集设置](docs/USAGE.md#采集与刷新)保留「应用更改」和「取消」。
 
@@ -42,6 +42,17 @@ FrameLite 每次启动都读取当前用户的 Windows 显示语言。中文环�
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\FrameLite-source.zip, .\FrameLite-windows-x64.zip
+```
+
+## 帧率与延迟测试
+
+普通测试包含 `native/frame_channels_tests.cpp`，用合成事件检查原生和输出帧率、Reflex 标记匹配、事件积压和断流。统计测试会把 1、10、30、60 秒的两项 Low 与完整排序的结果比对。测试无需游戏或 NVIDIA SDK。真实读数取决于游戏和驱动上报的事件。
+
+在源码根目录执行以下命令，可用当前程序的绘制代码生成中英文示例图。输出在 `build\previews`，使用模拟数据，不读取桌面或个人配置。采集设置页的可编辑字段由 `tests\ui.ps1` 的隐藏窗口测试生成。
+
+```powershell
+.\native\compile.ps1 -Source tests\preview.cpp -Console -Output build\previews\preview.exe
+.\build\previews\preview.exe
 ```
 
 ## 目录与可选工具链
