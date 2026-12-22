@@ -2,6 +2,8 @@
 
 [简体中文](USAGE.md) · **English** · [Project overview](../README.en.md) · [Build from source](../README.en.md#build-from-source)
 
+This guide covers [FrameLite v0.1.0-preview.6](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.6). Learn about [frame generation and Reflex](#frame-generation-and-reflex), [the Low window](#capture-and-refresh-rates), [detecting running games](#choosing-a-game), [reordering a single row](#reordering-a-single-row), [skins](#choosing-a-skin), [Keep HUD visible](#keeping-the-hud-visible) and [OLED pixel shift](#oled-pixel-shift).
+
 ## Language and window layout
 
 At every launch, FrameLite reads your Windows display language. The window and game overlay use Simplified Chinese for any Chinese display language and English for all others. Both interfaces accept searches in either language. Try `VRAM` or `显存温度` to find GPU memory temperature.
@@ -14,11 +16,11 @@ Drag an edge or corner of the main window to resize it, or maximize the window. 
 | [Standard · Classic](images/en/overview.png) | **Metrics** combines selection and ordering. **Appearance** combines position and color controls. |
 | [Wide · Midnight](images/en/midnight-home.png) | Overview shows hardware readings to the right of the chart. Capture shows recording and refresh settings side by side. |
 
-This guide covers [FrameLite v0.1.0-preview.5](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.5). Learn about [frame generation and Reflex](#frame-generation-and-reflex), [the Low window](#capture-and-refresh-rates), [detecting running games](#choosing-a-game), [reordering a single row](#reordering-a-single-row), [skins](#choosing-a-skin), [Keep HUD visible](#keeping-the-hud-visible) and [OLED pixel shift](#oled-pixel-shift).
-
 ## Startup and permissions
 
-Extract the full package into a writable local folder and keep the `vendor` folder beside `FrameLite.exe`. The executable is unsigned. Verify the source and SHA-256 checksum of the matching package before you run it or approve administrator access.
+Extract `FrameLite-windows-x64.zip` into a writable local folder. Keep `vendor` beside `FrameLite.exe`. The Windows ZIP includes a bilingual `QuickStart.txt`. For offline instructions with screenshots, extract `FrameLite-source.zip` and open `docs/USAGE.en.md` in a Markdown viewer.
+
+The executable is unsigned. Verify the source and SHA-256 checksum of the matching package before you run it or approve administrator access.
 
 Only one instance runs per Windows session. Launching again tries to bring the existing window forward. Exit the running copy before changing command-line options or upgrading. Export recordings you want to keep before leaving the old version.
 
@@ -43,7 +45,13 @@ To request administrator access again, stop capture and export anything you want
 
 ## Choosing a game
 
+On the first launch, dashes mean FrameLite is waiting for a valid frame interval. Hardware monitoring starts off. This example shows the idle Overview screen after granting administrator access.
+
+![First launch with Auto and Show HUD enabled and hardware monitoring off](images/en/first-open.png)
+
 **If the game is already running**, **Auto** gives a foreground game priority. At launch only, when Overview or the desktop is in front, FrameLite also checks for visible, non-minimized windows from recognized game engines. If the qualifying windows belong to one process, FrameLite verifies continued frame submissions or an advancing RTSS frame count before monitoring it. If several processes qualify, bring the intended game to the foreground.
+
+A window can appear before a game starts rendering. During automatic detection, the built-in collector requests pending frame events again. If the first batch has too few valid intervals, it allows up to 1.5 extra seconds for the next batch to confirm the game. This retry runs only during detection.
 
 Returning to the game triggers a fresh check immediately, even if the last check timed out waiting for frames. Restore or resume a minimized or paused game so it can render again. If detection fails or picks the wrong window, use **Select game** to lock onto the rendering process. Re-enable **Auto** to resume automatic switching.
 
@@ -77,7 +85,7 @@ When you press Alt+Tab or use another screen, the HUD stays on the game's displa
 - **Off.** The capture ends without writing a file. Use **Capture → Export now** before closing FrameLite to keep your data. Unsaved frames are lost on exit.
 - **Manual export** works with either setting. If both the current and previous recordings have data, you can choose one. A single recording exports directly. **Export now** is disabled while writing or when no frame intervals are available. Hardware-only monitoring produces no frame CSV.
 
-During capture, a manual export saves a snapshot in the background while recording continues. To include the final frames, stop monitoring first.
+A manual export saves a snapshot in the background while recording continues. With built-in capture, stopping manually or exiting the game normally lets FrameLite receive the last batch of events Windows delivers when the trace closes. FrameLite processes these events before creating the final recording. If you see “Collecting the last frames before stopping”, let it finish.
 
 FrameLite keeps the current and previous recordings in memory, each limited to its recording window. A failed export leaves the data available for retry. Retry before subsequent runs replace the recording. A crash, forced termination or power loss can discard data held in memory.
 
@@ -209,6 +217,12 @@ When **Overview** is idle, the regular hardware preview interval is at least fiv
 - The chart shows peaks in 100 ms bins across the last 12 seconds. Its vertical scale expands in steps and waits about two seconds before shrinking. Depending on the scale, blue guides mark 8.3, 16.7 and 33.3 ms, which correspond to about 120, 60 and 30 FPS.
 - Built-in capture holds the last measured values between ETW batches. After two seconds without new frames, live FPS, both lows and recent frame time show a dash. The recording average and longest frame remain available. Loading, pausing and shader compilation can all produce long intervals. Very long frames can round to 0 FPS.
 - With a long polling interval, Windows CPU load, package power and estimated frequency may receive one extra reading about 225 ms after the initial sample. If the main window is minimized with no game active, sampling pauses and sensor resources are released after 30 seconds of inactivity.
+
+For the same simulated recording, the [one-second window](images/en/low-window.png) gives 76 FPS for both lows, while the [30-second window](images/en/overview.png) gives 80 and 46 FPS. The 24.30 ms label marks the largest spike in the last 12 seconds. The chart always covers those 12 seconds, whatever Low window you choose.
+
+### Reducing overhead
+
+If you only need FPS and both lows, turn off **Hardware** and minimize the main window. For hardware monitoring, select only the readings you use. The HUD reuses labels and backgrounds and skips redraws when the displayed values stay the same. Frame collection continues between display updates.
 
 ## Hardware readings
 

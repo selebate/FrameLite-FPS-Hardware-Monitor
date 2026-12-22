@@ -116,8 +116,11 @@ public:
     void exclude(DWORD pid){ consumer_.RemoveTrackedProcessForFiltering(pid); }
     // Called only by the controller thread. A provider error affects auxiliary
     // metrics alone and must never force a switch to RTSS.
-    void markers(bool enable){
-        if(screen_||markers_==enable||!opened_||!liveLock_)return;
+    void markers(MarkerMode mode){
+        if(screen_||!opened_||!liveLock_)return;
+        markerQueue_.select(mode);
+        const bool enable=mode!=MarkerMode::Off;
+        if(markers_==enable)return;
         const auto command=enable?EVENT_CONTROL_CODE_ENABLE_PROVIDER:EVENT_CONTROL_CODE_DISABLE_PROVIDER;
         if(EnableTraceEx2(session_.mSessionHandle,&pcl::provider,command,TRACE_LEVEL_VERBOSE,0,0,0,nullptr)==ERROR_SUCCESS)
             markers_=enable;
@@ -133,7 +136,12 @@ public:
         return ProcessTrace(&handle,1,nullptr,nullptr);
     }
     void stop(){
-        if(opened_){markers(false);session_.Stop();opened_=false;}
+        // Keep the selected filter through the final ETW buffer flush.
+        if(opened_){
+            if(markers_)EnableTraceEx2(session_.mSessionHandle,&pcl::provider,
+                EVENT_CONTROL_CODE_DISABLE_PROVIDER,0,0,0,0,nullptr);
+            session_.Stop();opened_=false;markers_=false;
+        }
         if(liveLock_){CloseHandle(liveLock_);liveLock_=nullptr;}
     }
     template<class F> void drainAll(F callback){

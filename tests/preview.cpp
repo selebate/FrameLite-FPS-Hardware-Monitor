@@ -5,7 +5,7 @@
 using namespace fl;
 // Reproducible public example. Compute the chart, both lows and the recording
 // summary from one synthetic stream, independent of any real game or profile.
-static Reading frameExample(){
+static Reading frameExample(unsigned lowSeconds=30){
     Stats data(120);
     for(unsigned i=0;i<15000;++i){
         const auto us=8100+(i*139)%460;
@@ -13,9 +13,11 @@ static Reading frameExample(){
         data.add(age==510?24300:age==1107?19800:age==2781?21600:
                  age%241==43?13100:age%79==27?10400:us);
     }
-    auto out=data.read(false,ReadOptions{true,true,true,30});
+    auto out=data.read(false,ReadOptions{true,true,true,lowSeconds});
     out.details={1000./60,1000./120,11.40,24.80};
-    assert(out.game.one>out.game.tenth&&out.game.tenth>0&&out.count>14000);
+    assert(out.game.tenth>0&&out.count>14000);
+    if(lowSeconds==1)assert(out.game.count<200&&out.game.one==out.game.tenth);
+    else assert(out.game.one>out.game.tenth);
     return out;
 }
 static void renderLanguage(Language language){
@@ -51,6 +53,14 @@ static void renderLanguage(Language language){
         };
         m.prefs=sample;m.editor.open=false;
         paint(L"home");
+        m.r=frameExample(1);
+        m.prefs.refresh.lowSeconds=1;
+        m.prefs.frames={FpsNow,Fps1,Fps01,NativeMs};
+        paint(L"profile");
+        m.prefs.singleRow=true;m.prefs.spacing=0;
+        m.prefs.style.size=15;m.prefs.style.transparency=51;
+        paint(L"profile-strip",true);
+        m.prefs=sample;
         m.r=frameExample();
         m.prefs.refresh.lowSeconds=30;
         m.prefs.frames={NativeFps,DisplayFps,Fps1,Fps01,NativeMs,DisplayMs,ReflexGame,ReflexPc};
@@ -128,6 +138,9 @@ static void renderLanguage(Language language){
         m.editor.locate(FrameCount+int(GpuVolts));paint(L"editor");
         m.editor.styling=false;m.editor.open=false;
         m.pid=0;m.r={};m.name.clear();paint(L"standby");
+        m.prefs=SensorPrefs{};paint(L"first-open");
+        m.prefs=sample;m.prefs.frames={FpsNow,Fps1,Fps01,NativeMs};paint(L"waiting");
+        m.prefs=sample;
         auto values=m.samples;auto status=m.status;
         m.limited=true;m.needAccess=true;m.fallback=true;
         m.samples.data[CpuTemp]={};m.samples.data[CpuVolts]={};

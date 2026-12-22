@@ -4,19 +4,23 @@
 
 FrameLite 是一款用 C++ 编写的 Windows x64 游戏监控工具。可在浮窗里对比原生渲染和帧生成后的 FPS、帧时间，查看两项 Low、Reflex 延迟和硬件读数。支持游戏自动识别、鼠标点穿和逐帧 CSV 导出。
 
-**[下载 Windows x64 双语版](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-windows-x64.zip)** · [v0.1.0-preview.5 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.5) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-source.zip)
+**[下载 Windows x64 双语版（约 441 KiB）](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/FrameLite-windows-x64.zip)** · [v0.1.0-preview.6 发行说明](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.6) · [SHA-256 校验值](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/SHA256SUMS.txt) · [源码包](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/FrameLite-source.zip)
 
 ![原生 60 FPS、输出 120 FPS 和两项 Reflex 延迟，使用模拟数据](docs/images/frame-strip.png)
 
-**预览版 5 新增 6 个可选读数。** 在「悬浮窗 → 显示项目 → 帧率」中，分别勾选原生渲染和生成后的 FPS、帧时间，以及 Reflex 游戏延迟、PC 延迟。新增读数默认关闭，仅支持内置采集。[查看指标和数据要求](docs/USAGE.md#帧生成与-reflex)
+**预览版 6 的运行包缩小了约 91%。** 解压后即可使用。运行包保留双语快速指南、传感器模块和许可文件，完整的[图文手册](docs/USAGE.md)和截图可在仓库与源码包中查看。
+
+浮窗会跳过未变化的读数。只更新数字时会复用标签、单位和背景。新版概览会标出近 12 秒内最慢的帧间隔，方便定位短暂卡顿。[查看首次启动画面](docs/images/first-open.png)
+
+- **对比原生与输出帧率**。在「悬浮窗 → 显示项目 → 帧率」中分别勾选原生和生成后的 FPS、帧时间、Reflex 游戏延迟与 PC 延迟。这六项默认关闭，需要内置采集。[查看数据要求](docs/USAGE.md#帧生成与-reflex)
 
 - **选择 Low 统计时长**。在「采集设置」选择 [1、10、30 或 60 秒](#为什么两项-low-有时相同)，点「应用更改」。不会清空记录，实时 FPS 仍取近 1 秒。
-- **自动识别游戏**。游戏先开也能识别。新版使用独立 ETW 会话，减少其他监控工具的事件写入故障对帧率采集的影响。[了解识别条件](docs/USAGE.md#开始和停止)
+- **自动识别游戏**。游戏和 FrameLite 谁先启动都可以。游戏窗口先出现、画面尚未开始渲染时，内置采集会再检查一次。[了解识别条件](docs/USAGE.md#开始和停止)
 - **自定义浮窗**。按设备分组显示，或在[横向单行预览](docs/images/single-order.png)中拖动排序。皮肤和浮窗设置会自动保存。可选[切屏保留浮窗](docs/USAGE.md#切屏保留浮窗)和 [OLED 像素微移](docs/USAGE.md#oled-像素微移)。
 - **调整界面**。[窗口布局](docs/USAGE.md#语言与窗口布局)随尺寸变化，界面跟随 Windows 显示语言。主窗口和浮窗可以分别选用[经典、液态玻璃、深海或暖陶](docs/USAGE.md#皮肤选择)。
 - **保存测试记录**。监控结束前打开「结束时导出」，即可[自动保存逐帧 CSV 和本次监控信息](docs/USAGE.md#保存记录)。默认关闭。
 
-升级前先导出需要保留的记录并退出旧版。要沿用原设置，请将原来的 `FrameLite.ini` 复制到新版 EXE 旁。
+升级前先导出需要保留的记录并退出旧版。将新版本解压到独立文件夹，再把原来的 `FrameLite.ini` 复制到新版 EXE 旁。旧报告仍在原目录的 `reports/` 中。
 
 **只看帧率时，无需安装 MSI Afterburner、RTSS 或 PawnIO。** 内置 [PresentMon](https://github.com/GameTechDev/PresentMon) 通过 Windows ETW 读取帧提交事件。部分电脑需要管理员权限才能开始采集。
 
@@ -40,7 +44,7 @@ FrameLite 是一款用 C++ 编写的 Windows x64 游戏监控工具。可在浮�
 图中原生帧间隔为 **16.67 ms**，输出帧间隔为 **8.33 ms**。这两项表示相邻帧之间的时间。游戏延迟和 PC 延迟需要另外匹配游戏标记和显示事件。
 
 - **调整窗口**。拖动边框或四角改变大小。窗口较宽时，硬件读数移到概览右侧，采集设置并排显示。窗口较窄时，悬浮窗的指标、排序、位置和配色分开编辑。[深海 · 宽窗口](docs/images/midnight-home.png) · [暖陶 · 窄窗口](docs/images/terracotta-home.png)
-- **看瞬时卡顿**。FPS、1% Low 和 0.1% Low 从第一个有效帧间隔开始显示。曲线保留近 12 秒的峰值，鼠标指向某一时刻即可查看耗时。
+- **看瞬时卡顿**。FPS、1% Low 和 0.1% Low 从第一个有效帧间隔开始显示。图上会标出近 12 秒的最高峰。把鼠标移到曲线上，可以查看每个 100 ms 时段内最长的帧间隔。
 - **改显示内容**。点击概览中的数字即可编辑对应项目。默认按设备分组，每行可排 2、3、4 项。在「显示项目」选「横向单行」，就能在同一条预览中横向拖动读数来排序。窄窗口下打开「排序」。
 - **调浮窗外观**。在「外观与位置」拖动浮窗预览来定位，松开鼠标时保存。窄窗口下打开「位置」。按 Esc 返回概览会保留修改。[查看悬停放大示例](docs/images/single-detail.png)
 - **改采集参数**。在[采集设置](docs/images/capture.png)中调整帧率来源、Low 统计时长、记录时长和刷新间隔。点「应用更改」保存，或点「取消」放弃。「数据源帮助」会解释帧率、延迟和硬件读数的来源。
@@ -87,7 +91,13 @@ FrameLite 是一款用 C++ 编写的 Windows x64 游戏监控工具。可在浮�
 | 1% Low | 取耗时最长的 `max(1, floor(N / 100))` 个间隔，用 1000 除以它们的平均值 |
 | 0.1% Low | 取耗时最长的 `max(1, floor(N / 1000))` 个间隔，用 1000 除以它们的平均值 |
 
-结果四舍五入为整数。只有 144 个间隔时，两项都取最慢的一帧。有 240 个间隔时，两项分别取最慢的两帧和一帧。延长 Low 统计时长可让更多样本参与计算。记录时长和显示刷新间隔独立设置。整段跑分的百分位结果可能与这里不同。
+结果四舍五入为整数。样本不足 200 个时，两项都取最慢的一帧。有 240 个间隔时，两项分别取最慢的两帧和一帧。记录时长和显示刷新间隔独立设置。整段跑分的百分位结果可能与这里不同。
+
+下面两张截图使用同一段模拟帧记录。1 秒窗口内的两个 Low 都是 76 FPS。改为 30 秒后，较早的卡顿也会参与计算，两项分别为 80 和 46 FPS。
+
+| [1 秒窗口](docs/images/low-window.png) | [30 秒窗口](docs/images/overview.png) |
+|---|---|
+| ![近 1 秒，两项 Low 均为 76 FPS](docs/images/low-window.png) | ![近 30 秒，两项 Low 分别为 80 和 46 FPS](docs/images/overview.png) |
 
 ## 常见问题
 
@@ -95,9 +105,9 @@ FrameLite 是一款用 C++ 编写的 Windows x64 游戏监控工具。可在浮�
 
 **开启帧生成后和别的工具读数不同。** 内置采集的「实时 FPS」统计提交事件，「原生渲染 FPS」统计游戏标记的真实帧，「生成后 FPS」统计 Windows 能追踪的显示帧。驱动和显示模式会影响可见事件，实际比例可能随场景变化。RTSS 的采样点也可能不同。
 
-**怎样减少开销？** 只看基础 FPS 和 Low 时，保持新增项目关闭，关掉硬件监控并最小化主窗口。原生帧率和游戏延迟复用已有会话，输出指标会额外跟踪显示事件。取消勾选两项 Low 后，程序会跳过慢帧筛选。
+**怎样减少开销？** 只看基础 FPS 和 Low 时，可关闭硬件监控、取消勾选原生和输出读数及两项延迟，并最小化主窗口。原生帧率和游戏延迟复用已有会话，输出指标会额外跟踪显示事件。取消勾选两项 Low 后，程序会跳过慢帧筛选。
 
-**是否会注入游戏。** FrameLite 自身使用独立的透明窗口和 ETW，不向游戏进程注入代码。第三方工具有各自的工作方式。请遵守游戏的使用规则，不保证所有反作弊环境均兼容。
+**是否会注入游戏？** FrameLite 自身使用独立的透明窗口和 ETW，不向游戏进程注入代码。第三方工具有各自的工作方式。请遵守游戏的使用规则，不保证所有反作弊环境均兼容。
 
 ## 配置、隐私和许可
 

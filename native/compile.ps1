@@ -45,7 +45,9 @@ try {
         }
     }
     $object = [IO.Path]::ChangeExtension($Output, '.obj')
-    $flags = @('/nologo','/std:c++17','/EHsc','/MT','/O2','/Gy','/Gw','/utf-8','/W4','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN',
+    # Optimize the UI for size, keep the high-volume ETW consumer speed-optimized.
+    # Separate the two compilers' cached objects (LLVM bitcode vs MSVC COFF).
+    $flags = @('/nologo','/std:c++17','/EHsc','/MT','/Gy','/Gw','/utf-8','/W4','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN',
         '/D_WIN32_WINNT=0x0A00','/DUNICODE','/D_UNICODE','/Inative',"/Fo$object",'/c')
     if ($Bench) { $flags += '/DFRAMELITE_TEST' }
     if ($Toolchain) {
@@ -59,9 +61,12 @@ try {
         $root = "$Toolchain\msvc-sdk"
         $env:INCLUDE = "$root\crt\include;$root\sdk\include\ucrt;$root\sdk\include\shared;$root\sdk\include\um;$root\sdk\include\winrt"
         $env:LIB = "$root\crt\lib\x86_64;$root\sdk\lib\ucrt\x86_64;$root\sdk\lib\um\x86_64"
-        $flags += @('-Wno-microsoft-include','-Wno-pragma-pack')
+        $flags += @('/clang:-Oz','/clang:-flto','-Wno-microsoft-include','-Wno-pragma-pack')
+        $cacheTag = 'llvm-lto'
     } else {
         $cc = (Get-Command cl.exe -ErrorAction Stop).Source
+        $flags += '/O1'
+        $cacheTag = 'msvc'
         $linker = Join-Path (Split-Path -Parent $cc) 'link.exe'
         if (!(Test-Path -LiteralPath $linker -PathType Leaf)) { throw 'link.exe not found next to cl.exe.' }
     }
@@ -76,12 +81,13 @@ try {
         $latest = ($headers + (Get-Item -LiteralPath $PSCommandPath) | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
         $pmFlags = @('/nologo','/std:c++20','/EHsc','/MT','/O2','/Gy','/Gw','/utf-8','/W2','/DNDEBUG','/DUNICODE','/D_UNICODE',
             '/D_WIN32_WINNT=0x0A00','/DWIN32_LEAN_AND_MEAN','/DPRESENTMON_ENABLE_DEBUG_TRACE=0','/c')
-        if ($cc -like '*clang-cl.exe') {
+        if ($Toolchain) {
+            $pmFlags += '/clang:-flto'
             # Only the vendored Intel code uses MSVC header casing and layout conventions.
             $pmFlags += @('-Wno-nonportable-include-path','-Wno-invalid-offsetof','-Wno-switch','-Wno-unused-value','-Wno-unused-but-set-variable')
         }
         foreach($file in $files) {
-            $obj = "build\pm-$($file.BaseName).obj"
+            $obj = "build\pm-$cacheTag-$($file.BaseName).obj"
             $objects += $obj
             $old = Get-Item -LiteralPath $obj -ErrorAction SilentlyContinue
             if (!$old -or $old.LastWriteTimeUtc -lt $latest -or $old.LastWriteTimeUtc -lt $file.LastWriteTimeUtc) {

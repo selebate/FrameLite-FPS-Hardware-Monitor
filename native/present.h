@@ -19,7 +19,8 @@ inline uint64_t qpcNow(){
 template<class Core> class BasicPresent {
     struct Demand {
         DWORD main=0, next=0;
-        bool display=false,markers=false;
+        bool display=false;
+        MarkerMode markers=MarkerMode::Off;
         bool contains(DWORD pid) const {return pid && (pid==main||pid==next);}
         bool empty() const {return !main&&!next;}
     };
@@ -54,7 +55,7 @@ template<class Core> class BasicPresent {
                 continue;
             }
             if(selected.main&&selected.next)trace.include(selected.next);
-            if(selected.markers)trace.markers(true);
+            if(selected.markers!=MarkerMode::Off)trace.markers(selected.markers);
             std::thread pump;
             ULONG exitCode=ERROR_SUCCESS;
             try {pump=std::thread([&]{exitCode=trace.process();});}
@@ -70,9 +71,11 @@ template<class Core> class BasicPresent {
             }
             HANDLE wait[]={change_,pump.native_handle()};
             bool unexpected=false;
-            // ETW can hold a sparse first buffer for a second. Wake once
-            // during a fresh automatic probe, never on capture or fallback.
+            // A game's HWND can predate the swap chain. If the first flush
+            // arrived before rendering started, allow one more inside the
+            // short automatic probe. Never poll a steady or manual capture.
             DWORD delay=!selected.main&&selected.next&&!selected.display?190:INFINITE;
+            bool retried=false;
             for(;;){
                 DWORD signal=WaitForMultipleObjects(2,wait,FALSE,delay);
                 delay=INFINITE; // a changed demand cancels the original probe
@@ -84,7 +87,10 @@ template<class Core> class BasicPresent {
                     }
                     // The service owns this session until stop() below.
                     // Never hold the UI's poll/request lock over ControlTrace.
-                    if(flush)trace.flushFirstBatch();
+                    if(flush){
+                        trace.flushFirstBatch();
+                        if(!retried){retried=true;delay=1200;}
+                    }
                     continue;
                 }
                 std::unique_lock<std::mutex> guard(lock_);
@@ -124,7 +130,7 @@ public:
         {std::lock_guard<std::mutex> guard(lock_);quit_=true;wanted_={};}
         SetEvent(change_);service_.join();
     }
-    void request(DWORD main,DWORD next,bool display,bool markers=false){
+    void request(DWORD main,DWORD next,bool display,MarkerMode markers=MarkerMode::Off){
         std::lock_guard<std::mutex> guard(lock_);
         if(quit_)return;
         if(main==next)next=0;
@@ -166,10 +172,10 @@ public:
             frequency=active_->frequency();
             generation=generation_;
             active_->drainAll([&](const Submission& item){
-                if(wanted_.contains(item.pid)||(item.kind==EventKind::LostMarkers&&wanted_.markers))
+                if(wanted_.contains(item.pid)||(item.kind==EventKind::LostMarkers&&wanted_.markers!=MarkerMode::Off))
                     out.push_back(item);
             });
-            if(!drained_)for(const auto& item:out)if(item.kind==EventKind::Submit){drained_=true;break;}
+            if(!drained_)for(const auto& item:out)if(item.kind==EventKind::Submit&&!item.gap){drained_=true;break;}
         }
         return ERROR_SUCCESS;
     }
@@ -189,6 +195,11 @@ public:
         pid=process;cutoff_=cutoff;generation_=0;frames_.clear();seed.clear();breakPending_=false;
     }
     bool confirmed()const{return frames_.confirmed()&&!breakPending_;}
+    // A few valid intervals at the deadline are a late first batch, not
+    // silence. Let the next buffer confirm them without restarting ETW.
+    bool timedOut(uint64_t now,uint64_t since,bool allowLate)const{
+        return pid&&since&&now>=since&&now-since>=(allowLate&&!breakPending_&&!seed.empty()?4500u:3000u);
+    }
     uint64_t chain()const{return frames_.primaryChain();}
     template<class F,class R>
     void accept(const Submission& s,uint64_t freq,uint64_t generation,F frame,R reset){

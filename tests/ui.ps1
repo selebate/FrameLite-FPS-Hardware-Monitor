@@ -1,6 +1,9 @@
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
+    & .\native\compile.ps1 -Console -Source tests\render_bench.cpp -Output build\render-bench.exe
+    & .\build\render-bench.exe --check
+    if ($LASTEXITCODE) { throw 'Panel rendering differs from an unclipped full paint' }
     & .\native\compile.ps1 -Bench -Output build\hover-bench.exe
     Copy-Item -LiteralPath .\build\hover-bench.exe -Destination .\build\refresh-bench.exe -Force
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

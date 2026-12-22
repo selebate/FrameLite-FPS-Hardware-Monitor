@@ -55,7 +55,7 @@ try {
         if(Test-Path -LiteralPath $name -PathType Leaf){$shared+=$name}
     }
     $docs=@('README.md','README.en.md','BUILDING.md','docs/USAGE.md','docs/USAGE.en.md','docs/QuickStart.txt')
-    foreach($name in 'overview','metrics','frame-channels','frame-strip','appearance','overlay','fps','capture','compact','spacious','standard-access','single-row','single-detail',
+    foreach($name in 'overview','first-open','low-window','metrics','frame-channels','frame-strip','appearance','overlay','fps','capture','compact','spacious','standard-access','single-row','single-detail',
                       'glass-home','glass-style','glass-hud','glass-strip','skins','midnight-home','terracotta-home','midnight-hud','terracotta-hud','single-order'){
         $docs+="docs/images/$name.png"
         $docs+="docs/images/en/$name.png"
@@ -65,7 +65,12 @@ try {
     $sources+=@(Get-ReleaseEntries 'native' @('.cpp','.inl','.h'))
     $sources+=@(Get-ReleaseEntries 'vendor/PresentMon' @('.cpp','.h','.hpp'))
     $sources+=@(Get-ReleaseEntries 'tests' @('.cs','.cpp'))
-    $portable=$shared+$docs+@('build/FrameLite.exe')
+    # The executable draws its own UI. Keep the illustrated guides in the
+    # source archive and retain all module sources and notices at runtime.
+    $portable=$shared+@('docs/QuickStart.txt','build/FrameLite.exe')
+    if($portable -match '(?i)(^docs/(?!QuickStart\.txt$)|\.(png|bmp|gif|jpe?g|webp|svg|avif|tiff?)$)'){
+        throw 'Keep illustrated guides and images out of the runtime ZIP.'
+    }
     $archives=@(
         Write-FrameLiteArchive 'FrameLite-source.zip' 'FrameLite-source' $sources $false
         Write-FrameLiteArchive 'FrameLite-windows-x64.zip' 'FrameLite' $portable $true

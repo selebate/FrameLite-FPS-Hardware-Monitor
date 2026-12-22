@@ -1,4 +1,5 @@
 #include "present.h"
+#include "report.h"
 #include <cassert>
 #include <cstdio>
 #include <atomic>
@@ -31,8 +32,8 @@ struct TestCore {
     }
     void include(DWORD){}
     void exclude(DWORD){}
-    inline static std::atomic<bool> marked{false};
-    void markers(bool enabled){marked=enabled;}
+    inline static std::atomic<MarkerMode> marked{MarkerMode::Off};
+    void markers(MarkerMode enabled){marked=enabled;}
     void flushFirstBatch(){
         assert(GetTickCount64()-started>=160);
         ++flushes;
@@ -112,6 +113,15 @@ static void earlyDelivery(){
     }
     CloseHandle(TestCore::flushGate);TestCore::flushGate=nullptr;
     {
+        // No swap chain yet at 190 ms. Allow one late flush and check
+        // that a silent foreground window cannot turn it into a timer.
+        BasicPresent<TestCore> late;
+        late.request(0,7,false);
+        waitFor([&]{return TestCore::flushes==3;});
+        Sleep(1350);
+        assert(TestCore::flushes==3);
+    }
+    {
         BasicPresent<TestCore> manual,extended,promoted;
         manual.request(7,0,false);
         extended.request(0,7,true);
@@ -119,11 +129,11 @@ static void earlyDelivery(){
         waitFor([&]{return TestCore::readers==3;});
         promoted.request(8,0,false); // manual selection during a pending trial
         Sleep(270);
-        assert(TestCore::flushes==1);
+        assert(TestCore::flushes==3);
     }
     TestCore::silent=false;
     assert(!TestCore::sessions&&!TestCore::readers);
-    std::puts("Early delivery: silent automatic trial once, no waiting in poll, no active, fast or offline flush.");
+    std::puts("Early delivery: bounded startup retry, non-blocking poll, no active, fast or offline flush.");
 }
 
 static void recoverOrphan(){
@@ -168,6 +178,18 @@ int main(){
     assert(d.ready(7,other,23051)&&!d.ready(0,nullptr,23052,true));
     std::puts("Late start: immediate engine checks, quiet-window retry and focus return passed.");
     FrameTarget active,pending;
+    {
+        FrameTarget late;late.begin(6,1000);
+        assert(!late.timedOut(9999,0,true)&&late.timedOut(3100,100,true));
+        for(unsigned i=0;i<3;++i)late.preview({6,2,1000+i*8200u,false},1000000,1);
+        assert(!late.confirmed()&&late.seed.size()==2);
+        assert(!late.timedOut(3100,100,true)&&late.timedOut(3100,100,false));
+        assert(!late.timedOut(4599,100,true)&&late.timedOut(4600,100,true));
+        for(unsigned i=3;i<6;++i)late.preview({6,2,1000+i*8200u,false},1000000,1);
+        assert(late.confirmed()&&late.seed==std::vector<uint32_t>(5,8200));
+        late.begin(7,1000);
+        assert(late.timedOut(3100,100,true));
+    }
     active.begin(7,1000);pending.begin(8,1000);
     for(unsigned i=0;i<12;++i){
         active.preview({7,3,1000+i*8000u,false,EventKind::Native},1000000,1);
@@ -177,10 +199,10 @@ int main(){
     {
         BasicPresent<TestCore> selected;
         int old=TestCore::opens;
-        selected.request(7,0,false,true);
-        waitFor([]{return TestCore::marked.load();});
-        selected.request(7,0,false,false);
-        waitFor([]{return !TestCore::marked.load();});
+        for(auto mode:{MarkerMode::Native,MarkerMode::Game,MarkerMode::Pc,MarkerMode::Off}){
+            selected.request(7,0,false,mode);
+            waitFor([&]{return TestCore::marked.load()==mode;});
+        }
         assert(TestCore::opens==old+1);
     }
     TestCore::opens=0;
@@ -225,6 +247,23 @@ int main(){
         assert(!lost&&freq==1000000&&batch.size()==1&&batch.front().time==20000);
         assert(!TestCore::sessions&&!TestCore::readers);
     }
+    // A process may exit between normal batches. Stop delivers two more
+    // intervals from this target plus a record for a different PID.
+    controller.request(7,0,false);
+    waitFor([&]{return !controller.poll(batch,freq,gen)&&!batch.empty();});
+    FrameTarget exited;exited.begin(7,1);
+    Capture capture(1,L"exit.exe",7,60,false);
+    const auto feed=[&]{
+        for(auto& event:batch)exited.accept(event,freq,gen,
+            [&](uint32_t us){capture.add(us);},[]{assert(false);});
+    };
+    feed();
+    assert(!capture.hasFrames()&&controller.finish(7,31000));
+    waitFor([&]{return controller.takeFinal(batch,freq,gen,lost);});
+    assert(!lost&&batch.size()==2);
+    feed();
+    assert(Report(capture).rows==std::vector<uint32_t>(2,10000));
+    std::puts("Process exit: final ETW batch included once in export, unrelated PID excluded.");
     controller.shutdown();
     earlyDelivery();
     std::puts("Capture lifecycle passed: idle, foreground, backoff, two PIDs, reset, privilege refusal, 30 stops and tail cutoff.");

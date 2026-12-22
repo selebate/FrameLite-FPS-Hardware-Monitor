@@ -2,6 +2,8 @@
 
 #include <windows.h>
 #include <evntcons.h>
+#include <atomic>
+#include "frame_options.h"
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -66,11 +68,17 @@ inline bool decode(std::string_view schema,const void* data,size_t bytes,Submiss
 
 class Queue {
     std::mutex lock_;
+    std::atomic<MarkerMode> mode_{MarkerMode::Off};
+    std::atomic<bool> ready_{false};
     std::vector<Submission> pending_,batch_;
     static constexpr size_t bound=8192;
     bool overflow_=false;
 public:
+    void select(MarkerMode mode){mode_.store(mode,std::memory_order_relaxed);}
     static void receive(void* context,EVENT_RECORD* record){
+        auto& self=*static_cast<Queue*>(context);
+        const auto mode=self.mode_.load(std::memory_order_relaxed);
+        if(mode==MarkerMode::Off)return;
         const auto& h=record->EventHeader;
         if(!h.ProcessId||h.TimeStamp.QuadPart<=0||!record->ExtendedData)return;
         for(USHORT i=0;i<record->ExtendedDataCount;++i){
@@ -79,21 +87,27 @@ public:
             Submission item{h.ProcessId,0,uint64_t(h.TimeStamp.QuadPart),false,EventKind::Input,h.ThreadId};
             if(decode({reinterpret_cast<const char*>(uintptr_t(d.DataPtr)),d.DataSize},
                       record->UserData,record->UserDataLength,item)){
-                auto& self=*static_cast<Queue*>(context);
+                // Frame cadence needs PresentStart only. Don't enqueue
+                // timing, ping or input data until that metric is requested.
+                if(mode!=MarkerMode::Pc&&item.kind!=EventKind::Native&&
+                   !(mode==MarkerMode::Game&&item.kind==EventKind::Simulation))return;
                 std::lock_guard<std::mutex> guard(self.lock_);
                 if(self.pending_.size()>=bound){self.pending_.clear();self.overflow_=true;}
                 self.pending_.push_back(item);
+                self.ready_.store(true,std::memory_order_release);
             }
             break;
         }
     }
     template<class F> void drain(F callback){
+        if(!ready_.load(std::memory_order_acquire))return;
         bool gap;
         {
             std::lock_guard<std::mutex> guard(lock_);
             batch_.clear();
             batch_.swap(pending_);
             gap=overflow_;overflow_=false;
+            ready_.store(false,std::memory_order_relaxed);
         }
         if(gap)callback(Submission{0,0,0,true,EventKind::LostMarkers});
         for(const auto& s:batch_)callback(s);

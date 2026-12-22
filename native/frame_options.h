@@ -1,9 +1,15 @@
 #pragma once
 namespace fl {
 
+enum class MarkerMode : unsigned char { Off, Native, Game, Pc };
+
 struct FrameOptions {
     bool nativeRate=false,displayRate=false,gameLatency=false,pcLatency=false;
-    bool markers()const{return nativeRate||gameLatency||pcLatency;}
+    MarkerMode markerMode()const{
+        return pcLatency?MarkerMode::Pc:gameLatency?MarkerMode::Game:
+               nativeRate?MarkerMode::Native:MarkerMode::Off;
+    }
+    bool markers()const{return markerMode()!=MarkerMode::Off;}
     bool any()const{return markers()||displayRate;}
     bool operator==(const FrameOptions& o)const{
         return nativeRate==o.nativeRate&&displayRate==o.displayRate&&

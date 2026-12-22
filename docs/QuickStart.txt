@@ -1,10 +1,10 @@
-FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64  |  v0.1.0-preview.5
+FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Windows x64  |  v0.1.0-preview.6
 
 简体中文  ·  English below
 
 主窗口和游戏浮窗每次启动时都会跟随当前用户的 Windows 显示语言。中文环境下显示简体中文，其他环境下显示英语。
 
-升级前请先导出要保留的记录、退出旧版，再将原来的 FrameLite.ini 复制到新版程序旁。六个新增读数默认关闭。
+升级前请导出要保留的记录并退出旧版。将新版解压到单独文件夹，再把原来的 FrameLite.ini 复制到新版程序旁。
 程序未签名，请先确认来源并核对运行包的 SHA-256，再启动或授权。
 
 1. 将整个 ZIP 解压到可写的本地文件夹，保留 vendor 目录。
@@ -37,13 +37,14 @@ FrameLite · 游戏帧率与硬件监控  |  Game FPS & Hardware Monitor  |  Win
 请在监控结束前打开开关。若已停止，请在退出前用“采集设置 → 立即导出”。正常退出不再询问是否导出，写入失败时可重试。
 reports 文件夹中会保存逐帧 CSV 和同名 JSON，包含游戏进程、采集源和记录窗口等信息。
 程序只保留当前和上一段的窗口数据。多轮测试时请及时导出，强制结束可能丢失记录。
-详细用法见 docs/USAGE.md，第三方许可见 THIRD_PARTY_NOTICES.md。
+需要查看截图时，可访问下方的在线手册，或解压 FrameLite-source.zip 后打开 docs/USAGE.md。第三方许可见 THIRD_PARTY_NOTICES.md。
+https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/blob/v0.1.0-preview.6/docs/USAGE.md
 
 English · Quick start
 
 At each launch, FrameLite checks your Windows display language. The window and HUD use Simplified Chinese for all Chinese variants and English otherwise.
 
-Upgrading? Export any recordings you need, exit the previous version and copy FrameLite.ini next to the new executable. The six new readings are off by default.
+Upgrading? Export any recordings you need and close the previous version. Extract the new ZIP into a separate folder and copy FrameLite.ini next to the new executable.
 The executable is unsigned. Verify the package source and matching SHA-256 checksum before running it or granting administrator access.
 
 1. Extract the entire ZIP to a writable local folder. Keep the vendor folder beside FrameLite.exe.
@@ -73,4 +74,5 @@ Enable Auto CSV before the capture ends. If you have already stopped, choose Cap
 The reports folder holds CSV files and matching JSON metadata with the game process, capture source and recording window.
 FrameLite keeps only the current and previous recordings within their time windows. Export between runs. Settings are saved in FrameLite.ini.
 
-See docs/USAGE.en.md for details and THIRD_PARTY_NOTICES.md for third-party licenses.
+For screenshots, open the online guide below or extract FrameLite-source.zip and open docs/USAGE.en.md. See THIRD_PARTY_NOTICES.md for third-party licenses.
+https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/blob/v0.1.0-preview.6/docs/USAGE.en.md

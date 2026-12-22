@@ -97,6 +97,8 @@ class App {
     enum class Exit { None, Drain, Saving };
     Exit closing=Exit::None;
     ULONGLONG nextDraw=0, nextCheck=0;
+    uint64_t panelRevision=0;
+    bool panelCurrent=false,panelDesktop=false,hiddenSamples=false;
     DWORD blocked=0,switchAfterStop=0;
     bool discontinuity=false,menuUp=false,ready=false;
     Notice warning;
@@ -270,15 +272,33 @@ class App {
         if(press>=MetricStart)press=-1;
         return true;
     }
+    bool coveredByGame(HWND fg)const{
+        RECT game{},panel{};
+        return GetWindowRect(fg,&game)&&GetWindowRect(mainWin,&panel)&&
+               game.left<=panel.left&&game.right>=panel.right&&
+               game.top<=panel.top&&game.bottom>=panel.bottom;
+    }
     void sampleReady(){
-        if(!sensors.read(m.samples))return;
+        Samples next;
+        if(!sensors.read(next))return;
+        bool changed=m.editor.open;
+        if(!changed)for(auto id:m.prefs.order){
+            const auto& a=m.samples.data[id];
+            const auto& b=next.data[id];
+            if(a.source!=b.source||a.value!=b.value){changed=true;break;}
+        }
+        m.samples=next;
 #ifdef FRAMELITE_TEST
         if(componentTest)testComponentRead();
 #endif
         const bool layoutChanged=refreshLayout();
+        if(!layoutChanged&&!changed)return;
+        HWND fg=foreground();
+        bool inGame=m.pid&&owner(fg)==m.pid;
         // Sensor changes repaint only their own region and reuse the most
         // recent frame snapshot, even if the FPS display is set to 60 seconds.
-        if(!IsIconic(mainWin)&&!m.rate.open){
+        if(inGame&&coveredByGame(fg))hiddenSamples=true;
+        else if(!IsIconic(mainWin)&&!m.rate.open){
             if(m.editor.open){
                 if(!m.editor.styling){dirtyPane({24,218,310,400});dirtyPane({352,137,524,325});}
             }else if(m.prefs.enabled){
@@ -287,8 +307,6 @@ class App {
             }
         }
         if(layoutChanged){
-            HWND fg=foreground();
-            bool inGame=m.pid&&owner(fg)==m.pid;
             if(hudAllowed(inGame)&&m.output().hasOverlay()){
                 hudTarget.observe(m.pid,fg,inGame,m.prefs.keepOverlay);
                 drawHud();
@@ -781,7 +799,7 @@ class App {
             m.r.details={};
         }
         channelOptions=next;
-        if(m.pid&&m.native())pm.request(m.pid,pending.pid,m.trackingDisplay,channelOptions.markers());
+        if(m.pid&&m.native())pm.request(m.pid,pending.pid,m.trackingDisplay,channelOptions.markerMode());
         syncDisplayTrace();
     }
     void readDisplayTrace(uint64_t hz){
@@ -799,7 +817,7 @@ class App {
     void dropTrial(){
         pending.begin(0);probeAt=0;
         if(!m.pid)m.trackingDisplay=false;
-        pm.request(m.native()?m.pid:0,0,m.trackingDisplay,channelOptions.markers());
+        pm.request(m.native()?m.pid:0,0,m.trackingDisplay,channelOptions.markerMode());
         if(!m.pid)timer(250);
     }
     void resetSource(){
@@ -828,6 +846,7 @@ class App {
         if(stats&&stats->hasFrames()){previous=std::move(stats);m.previousName=m.name;}
         hudTarget={};hudShift={};
         m.started=GetTickCount64();m.duration=0;
+        panelCurrent=false;
         following=autoStart;m.desktop=false;exitedAt=0;rtss.resetAuto();
         select(pid);m.pid=pid;m.name=imageName(pid);
         stats=std::make_unique<Capture>(++nextCapture,m.name,pid,periods[m.period],m.rtssSource());
@@ -895,13 +914,18 @@ class App {
     void readRtss(){
         warning=rtss.poll(m.pid,[this](uint32_t us){interval(us);},[this]{discontinuity=true;});
     }
+    static Notice gameClosed(){
+        return {L"进程已退出，已保留最后一次统计。",L"The game has closed. The last capture is available to export."};
+    }
+    bool beginDrain(){
+        if(!m.native()||!pm.finish(m.pid,qpcNow()))return false;
+        finishing=true;
+        ShowWindow(hud,SW_HIDE);
+        status(Notice{L"正在接收停止前的最后一批帧…",L"Collecting the last frames before stopping…"});
+        return true;
+    }
     void stopManual(){
-        if(m.native()&&pm.finish(m.pid,qpcNow())){
-            finishing=true;
-            ShowWindow(hud,SW_HIDE);
-            status(Notice{L"正在接收停止前的最后一批帧…",L"Collecting the last frames before stopping…"});
-            return;
-        }
+        if(beginDrain())return;
         if(m.rtssSource())readRtss();
         end(Notice{L"已停止，保留本次数据。点击「开始监控」可重新采集。",L"Capture stopped. Your data is available to export. Click Start to begin a new capture."},true);
     }
@@ -914,8 +938,8 @@ class App {
         return OverlayTarget::allowed(m.prefs.hudVisible,inGame,m.prefs.keepOverlay,
                                       m.pid&&!finishing,m.prefs.hasOverlay());
     }
-    bool submitHud(){
-        if(!hudView.presentHud(hud,m,hudPos))return false;
+    bool submitHud(bool force=true){
+        if(!hudView.presentHud(hud,m,hudPos,force))return false;
 #ifdef FRAMELITE_TEST
         ++hudPaints;
 #endif
@@ -988,19 +1012,18 @@ class App {
         ULONGLONG now=GetTickCount64();
         shiftHud(now,overlay&&wasVisible&&m.output().hasOverlay());
         bool visible=!IsIconic(mainWin);
-        if(!visible && !overlay)return;
+        if(!visible && !overlay){panelCurrent=false;return;}
         if(!force&&now<nextDraw&&!(overlay&&(!wasVisible||hudTarget.changed)&&m.output().hasOverlay()))return;
         // A borderless game on the same screen often covers the entire dashboard.
         // Leave it live on a second screen, but skip its chart and table when covered.
-        if(visible && inGame && !force) {
-            RECT gameRect{},panelRect{};
-            if(GetWindowRect(fg,&gameRect) && GetWindowRect(mainWin,&panelRect) &&
-               gameRect.left<=panelRect.left && gameRect.right>=panelRect.right &&
-               gameRect.top<=panelRect.top && gameRect.bottom>=panelRect.bottom)
-                visible=false;
-            if(!visible && !overlay){nextDraw=now+500;return;}
-        }
+        if(visible&&inGame&&!force&&coveredByGame(fg))visible=false;
+        if(!visible||m.tab()!=Home)panelCurrent=false;
+        if(!visible&&!overlay){nextDraw=now+500;return;}
         // The compact HUD needs only the current second when the panel is minimized.
+        const unsigned oldDuration=m.duration;
+        const auto details=m.r.details;
+        const bool stale=m.r.stale;
+        const int axis=m.axis.limit(0);
         m.duration=unsigned((now-m.started)/1000);
         bool hadVisibleFrames=!m.output().frames.empty();
         const bool previouslyShowing=m.framesShown,wasExportable=m.canExport();
@@ -1022,11 +1045,22 @@ class App {
             if(force||!wasVisible||hudTarget.changed||hadVisibleFrames||!m.output().frames.empty())drawHud();
         }else if(wasVisible)ShowWindow(hud,SW_HIDE);
         if(visible&&!m.rate.open){
+            if(hiddenSamples){hiddenSamples=false;redraw();}
             if(m.editor.open){if(!m.editor.styling){dirtyPane({24,218,310,399});dirtyPane(previewBox);}}
             else{
                 auto d=m.page.dashboard();
-                dirty({0,60,m.page.w,d.y-60});
-                if(!m.limited||m.framesReady()||previouslyShowing||force||before!=m.status)dirty(d);
+                // A custom 100 ms display period may see the same ETW batch
+                // many times. Keep the clock live, but don't redraw the graph.
+                const auto& incoming=m.r.details;
+                const auto revision=stats?stats->revision():0;
+                const bool repaint=force||!panelCurrent||!m.native()||!m.framesReady()||stale!=m.r.stale;
+                if(repaint||oldDuration!=m.duration||m.desktop!=panelDesktop)
+                    dirty({0,60,m.page.w,d.y-60});
+                if((repaint||panelRevision!=revision||axis!=m.axis.limit(0)||
+                    details.nativeMs!=incoming.nativeMs||details.displayMs!=incoming.displayMs||
+                    details.gameMs!=incoming.gameMs||details.pcMs!=incoming.pcMs)&&
+                   (!m.limited||m.framesReady()||previouslyShowing||force||before!=m.status))dirty(d);
+                panelRevision=revision;panelDesktop=m.desktop;panelCurrent=m.framesReady();
             }
         }
         if(m.rate.open&&visible&&wasExportable!=m.canExport())dirtyRate(RefreshPanel::ExportNow);
@@ -1071,7 +1105,7 @@ class App {
             return;
         }
         pending.begin(id);probeAt=0;
-        pm.request(m.pid,id,m.trackingDisplay,channelOptions.markers());
+        pm.request(m.pid,id,m.trackingDisplay,channelOptions.markerMode());
         timer(100);
         if(!m.pid)status(h==fg?
             Notice{L"正在确认前台程序是否持续出帧…",L"Checking that the foreground app is rendering frames…"}:
@@ -1129,12 +1163,12 @@ class App {
         }
         // DXGI/D3D9 need only Present events. Some other runtimes require
         // DxgKrnl/display correlation; pay that cost only on a silent trial.
-        bool trialTimedOut=pending.pid && probeAt && now-probeAt>=3000;
+        bool trialTimedOut=pending.timedOut(now,probeAt,!m.pid&&!m.trackingDisplay);
         bool manualSilent=m.pid && !following && !manualHasFrames && manualAt && now-manualAt>=3000;
         // Never restart a healthy game just because a different window is quiet.
         if(((trialTimedOut&&!m.pid)||manualSilent)&&!m.trackingDisplay){
             m.trackingDisplay=true;probeAt=manualAt=0;
-            pm.request(m.pid,pending.pid,true,channelOptions.markers());
+            pm.request(m.pid,pending.pid,true,channelOptions.markerMode());
             syncDisplayTrace();
             if(!m.pid)status(Notice{L"正在尝试扩展图形事件采集…",L"Trying extended graphics event capture…"});
         }else if(trialTimedOut){
@@ -1189,7 +1223,10 @@ class App {
             uint64_t freq=0,gen=0;bool lost=false;
             if(pm.takeFinal(submissions,freq,gen,lost)){
                 for(const auto& event:submissions)receiveFrame(event,freq,gen);
-                end(lost?Notice{L"已停止。跟踪期间系统报告丢失事件，结果仅供参考。",L"Capture stopped. Windows reported lost events, so results may be incomplete."}:Notice{L"已停止，保留本次数据。",L"Capture stopped. Your data is available to export."},true);
+                const bool manual=!exitedAt;
+                auto reason=manual?Notice{L"已停止，保留本次数据。",L"Capture stopped. Your data is available to export."}:gameClosed();
+                if(lost)reason=Notice{L"已停止。跟踪期间系统报告丢失事件，结果仅供参考。",L"Capture stopped. Windows reported lost events, so results may be incomplete."};
+                end(reason,manual);
                 auto next=std::exchange(switchAfterStop,DWORD{});
                 if(closing==Exit::Drain)finishClose();
                 else if(next)start(next,false);
@@ -1229,8 +1266,12 @@ class App {
             nextCheck=now+1000;
             if(!process)process=OpenProcess(SYNCHRONIZE,FALSE,m.pid);
             if(process?WaitForSingleObject(process,0)==WAIT_OBJECT_0:GetLastError()==ERROR_INVALID_PARAMETER){
-                // Let the last ETW buffer arrive before freezing the final result.
-                if(!m.native()||exitedAt){end(Notice{L"进程已退出，已保留最后一次统计。",L"The game has closed. The last capture is available to export."});return;}
+                // Keep the normal delivery grace period, then collect events
+                // flushed by Stop before taking the automatic CSV snapshot.
+                if(!m.native()||exitedAt){
+                    if(!beginDrain())end(gameClosed());
+                    return;
+                }
                 exitedAt=now;nextCheck=now+1250;
             }
         }
@@ -1896,7 +1937,7 @@ class App {
 #ifdef FRAMELITE_TEST
                 if(refreshUiTest&&!m.pid)allowed=m.prefs.hudVisible;
 #endif
-                if(!allowed||!m.output().hasOverlay()||!submitHud())ShowWindow(hud,SW_HIDE);
+                if(!allowed||!m.output().hasOverlay()||!submitHud(false))ShowWindow(hud,SW_HIDE);
             }
             return 0;
         }
@@ -2156,7 +2197,7 @@ class App {
         }
         case WM_SIZE:{
             bool minimized=wp==SIZE_MINIMIZED;
-            if(minimized){panelBuffer.release();panelView.dropGlass();}
+            if(minimized){panelBuffer.release();panelView.minimize();}
             else reflow();
             // Adjust polling only on minimize/restore, never for each pixel
             // of a border drag. Layout does not affect the game's HUD DPI.
@@ -2365,6 +2406,9 @@ public:
         }
 #ifdef FRAMELITE_TEST
         if(refreshUiTest)return 0;
+        // The probe always checks its injected stall, even when the user-facing
+        // Longest frame metric is disabled. Query it once, after capture ends.
+        if(stats)m.r.worstMs=stats->read(false,ReadOptions{false,true,false}).worstMs;
         report();
         if(strictTest && (lastTraceError || !usedEtw))return 6;
         if(componentTest && !checkedFrames)return 8;

@@ -4,19 +4,23 @@
 
 FrameLite is a native C++ game monitor for Windows x64. Compare native and displayed FPS and frame times, track 1% and 0.1% lows, and see Reflex latency and hardware readings in a click-through overlay. It detects games automatically and can export frame times to CSV.
 
-**[Download for Windows x64](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-windows-x64.zip)** · [v0.1.0-preview.5 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.5) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.5/FrameLite-source.zip)
+**[Download for Windows x64 (about 441 KiB)](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/FrameLite-windows-x64.zip)** · [v0.1.0-preview.6 release notes](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/tag/v0.1.0-preview.6) · [SHA-256 checksums](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/SHA256SUMS.txt) · [Source ZIP](https://github.com/selebate/FrameLite-FPS-Hardware-Monitor/releases/download/v0.1.0-preview.6/FrameLite-source.zip)
 
 ![Sample HUD showing 60 native FPS, 120 displayed FPS and both Reflex latencies](docs/images/en/frame-strip.png)
 
-**Preview 5 adds six optional readings.** Go to **Overlay → Metrics → FPS** to select native and displayed FPS, their frame times, Reflex game latency and Reflex PC latency independently. These readings require built-in capture and are off by default. [See how each reading works](docs/USAGE.en.md#frame-generation-and-reflex).
+**The Preview 6 Windows download is about 91% smaller.** It includes a bilingual quick start, sensor modules and license notices. You can browse the [illustrated guide](docs/USAGE.en.md) and screenshots in this repository or the source ZIP.
+
+The HUD skips unchanged readings and reuses labels, units and the background when only the numbers change. Overview now labels the longest frame interval in the last 12 seconds. [See the first launch screen](docs/images/en/first-open.png)
+
+- **Compare native and displayed frames.** Use **Overlay → Metrics → FPS** to select native and displayed FPS, their frame times, Reflex game latency and Reflex PC latency. These six readings require built-in capture and are off by default. [See how each reading works](docs/USAGE.en.md#frame-generation-and-reflex).
 
 - **Choose the Low window.** Select [1, 10, 30 or 60 seconds](#why-the-two-lows-can-match) in **Capture** and click **Apply**. Your recording stays intact. Current FPS still uses the last second.
-- **Detect running games.** You can start FrameLite before or after the game. Independent ETW sessions help isolate capture from event write failures in other monitoring tools. [How detection works](docs/USAGE.en.md#choosing-a-game).
+- **Detect running games.** Start FrameLite before or after the game. The built-in collector checks again if the game opens a window before it starts rendering. [How detection works](docs/USAGE.en.md#choosing-a-game).
 - **Customize the HUD.** Group readings by device or [drag them along a single row](docs/images/en/single-order.png). Skins and HUD settings save automatically. Optional controls include [Keep HUD visible](docs/USAGE.en.md#keeping-the-hud-visible) and [OLED pixel shift](docs/USAGE.en.md#oled-pixel-shift).
 - **Choose a layout and skin.** [The layout adapts](docs/USAGE.en.md#language-and-window-layout) as you resize the window. The app follows your Windows display language. Choose [Classic, Liquid Glass, Midnight or Terracotta](docs/USAGE.en.md#choosing-a-skin) separately for the window and HUD.
 - **Record a run.** Turn on **Auto CSV** before the capture ends to [save frame times and session details](docs/USAGE.en.md#saving-recordings). It is off by default.
 
-To upgrade, export any recordings you want to keep and exit the old version. Copy your existing `FrameLite.ini` next to the new executable to keep your settings.
+To upgrade, export any recordings you want to keep and exit the old version. Extract the new ZIP into a separate folder and copy your existing `FrameLite.ini` next to the executable. Earlier exports remain in the old `reports/` folder.
 
 [Quick start](#quick-start) · [User guide](docs/USAGE.en.md) · [Hardware support](#hardware-support) · [Build from source](#build-from-source) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -38,7 +42,7 @@ The built-in [PresentMon](https://github.com/GameTechDev/PresentMon) collector r
 In this example, native frames are **16.67 ms** apart and displayed frames are **8.33 ms** apart. Measuring game and PC latency requires additional timing markers. A faster display cadence alone cannot tell you the input latency.
 
 - **Resize the window.** Drag an edge or corner. Wide windows show hardware readings beside the chart and place the two Capture panels side by side. Narrow windows split the Overlay editor into Metrics, Order, Position and Colors. [Midnight in a wide window](docs/images/en/midnight-home.png) · [Terracotta in a narrow window](docs/images/en/terracotta-home.png)
-- **Spot a stutter.** Hover over the chart to inspect peaks from the last 12 seconds. Each point shows the longest frame interval in a 100 ms slice.
+- **Spot a stutter.** The chart labels the largest spike in the last 12 seconds. Hover over any point to see the longest frame interval in that 100 ms slice.
 - **Reorder readings.** Click a reading in Overview to edit it. Grouped mode supports two to four columns per device. Under **Metrics**, choose **Single row** and drag readings horizontally in the preview to reorder them. Use **Order** in a narrow window.
 - **Move the overlay.** Drag the HUD in **Appearance** or **Position** in a narrow window. FrameLite saves the position when you release the mouse. Press Esc to return to Overview and keep your changes. [See the magnified preview](docs/images/en/single-detail.png)
 - **Adjust capture settings.** In [Capture](docs/images/en/capture.png), change the frame source, Low window, recording window or refresh rates. Select **Apply** to save or **Cancel** to discard changes. **Sources** explains the frame, latency and hardware readings.
@@ -68,7 +72,13 @@ Let `N` be the number of valid intervals ending within the selected Low window. 
 | 1% Low | The longest `max(1, floor(N / 100))` intervals |
 | 0.1% Low | The longest `max(1, floor(N / 1000))` intervals |
 
-With 144 intervals, both lows use the single longest interval. With 240, 1% Low uses the two longest and 0.1% Low uses one. A longer Low window includes more samples. The recording length and display refresh rate are independent. Benchmark tools that use whole-run percentiles can produce different results.
+With fewer than 200 intervals, both lows use the single longest interval. With 240, 1% Low uses the two longest and 0.1% Low uses one. The recording length and display refresh rate are independent. Benchmark tools that use whole-run percentiles can produce different results.
+
+These screenshots use the same simulated run. Both lows read 76 FPS over the last second. A 30-second window also includes earlier stutters, giving 80 FPS and 46 FPS.
+
+| [1-second window](docs/images/en/low-window.png) | [30-second window](docs/images/en/overview.png) |
+|---|---|
+| ![Both lows read 76 FPS over one second](docs/images/en/low-window.png) | ![The 30-second lows read 80 and 46 FPS](docs/images/en/overview.png) |
 
 ## Hardware support
 
@@ -84,9 +94,9 @@ With 144 intervals, both lows use the single longest interval. With 240, 1% Low 
 
 The development system used a Ryzen 9 9950X3D, an RTX 5090 and DDR5 on Windows 11 x64. On multi-GPU systems, NVML uses NVIDIA device 0, which may differ from the GPU rendering the game. HWiNFO and Afterburner can supply additional readings through shared memory. [Sensor details](docs/USAGE.en.md#hardware-readings)
 
-FrameLite uses a separate transparent window and does not inject code into games. Exclusive fullscreen, game policies and anti-cheat software can limit compatibility. To check overhead on your PC, compare the same scene and settings with and without monitoring. For FPS alone, disable hardware polling and minimize the main window.
+FrameLite uses a separate transparent window and does not inject code into games. Exclusive fullscreen, game policies and anti-cheat software can limit compatibility. To check overhead on your PC, compare the same scene and settings with and without monitoring.
 
-**To reduce overhead**, leave the new metrics off when you only need basic FPS and lows. Turn off hardware monitoring and minimize the main window. Native FPS and game latency reuse the existing session. Displayed readings add display event tracking. Unchecking both lows skips the extra work of selecting slow frames.
+**To reduce overhead** when you only need basic FPS and lows, disable the native, displayed and latency readings. Turn off hardware monitoring and minimize the main window. Native FPS and game latency reuse the existing session. Displayed readings add display event tracking. Unchecking both lows skips the extra work of selecting slow frames.
 
 ## Build from source
 
@@ -105,6 +115,10 @@ Use a Windows x64 machine with PowerShell 5.1 or 7. Install Visual Studio 2022 B
 | `.\build.ps1 -Test -FetchGold -StageOnly` | Download and verify the pinned PresentMon fixtures to include offline ETL replay in the tests. Without cached fixtures, the ordinary test run skips replay. |
 | `.\tests\ui.ps1` | Run hidden-window checks in a signed-in Windows desktop session with the .NET Framework 4.x C# compiler. |
 | `.\package.ps1` | Run local tests and write the source ZIP, Windows x64 ZIP and `SHA256SUMS.txt` to `dist\`. |
+
+The Windows ZIP contains the executable, a bilingual quick start, optional sensor modules, their source files and license notices. The illustrated guides and screenshots stay in the source ZIP and the repository.
+
+The UI tests compare partial and full redraws pixel by pixel. After running them, launch `.\build\render-bench.exe` to measure drawing time with simulated data. This test uses neither ETW nor hardware sensors. It cannot predict the FPS impact in a game.
 
 Local tests use synthetic events to check native and displayed FPS, Reflex marker pairing, late batches and missing events. They compare all four Low windows with a full sort. No live game or NVIDIA SDK is required. To render the bilingual examples from simulated data, run the following commands from the source root.
 

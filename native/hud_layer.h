@@ -19,6 +19,7 @@ class HudLayer {
     int width_=0,height_=0,dpi_=0;
     COLORREF background_=CLR_INVALID;
     int fade_=-1;
+    int pitch_=0;
     Skin skin_=Skin::Classic;
     std::vector<DWORD> plate_;
     static unsigned scale(unsigned v,unsigned a){return (v*a+127)/255;}
@@ -146,22 +147,27 @@ class HudLayer {
     void makePlate(const HudStyle& style,int dpi){
         if(fade_==style.transparency&&background_==style.background&&dpi_==dpi&&skin_==style.skin)return;
         fade_=style.transparency;background_=style.background;dpi_=dpi;skin_=style.skin;
-        plate_.resize(size_t(width_)*height_);
+        // A classic plate is uniform across each row except for the
+        // mirrored corners. Store the edge and one interior pixel per row.
+        const float r=std::min({7.0f*dpi/96,width_*.5f,height_*.5f});
+        pitch_=style.skin==Skin::Classic?std::min(width_,int(std::ceil(r))+1):width_;
+        const size_t total=size_t(pitch_)*height_;
+        if(plate_.capacity()>total*4)std::vector<DWORD>().swap(plate_);
+        plate_.resize(total);
         const int a=MulDiv(100-fade_,255,100);
         if(skin_==Skin::Glass){makeGlass(a);return;}
         if(skin_!=Skin::Classic){makeMatte(a);return;}
-        const float r=std::min({7.0f*dpi/96,width_*.5f,height_*.5f});
         for(int y=0;y<height_;++y){
             int shade=8*(height_-y)/height_;
             float v=std::min(y,height_-1-y)+.5f;
-            for(int x=0;x<width_;++x){
+            for(int x=0;x<pitch_;++x){
                 float u=std::min(x,width_-1-x)+.5f;
                 float edge=std::min(u,v);
                 if(u<r&&v<r)edge=r-std::sqrt((r-u)*(r-u)+(r-v)*(r-v));
                 int coverage=int(a*std::clamp(edge+.5f,0.f,1.f)+.5f);
                 int glaze=shade+int(29*std::clamp(1.5f-edge,0.f,1.f));
                 auto tint=[&](int c){return scale(c+(255-c)*glaze/255,coverage);};
-                plate_[size_t(y)*width_+x]=rgba(tint(GetRValue(background_)),tint(GetGValue(background_)),
+                plate_[size_t(y)*pitch_+x]=rgba(tint(GetRValue(background_)),tint(GetGValue(background_)),
                     tint(GetBValue(background_)),coverage);
             }
         }
@@ -214,32 +220,56 @@ public:
         if(!allocate(area.right-area.left,area.bottom-area.top))return;
         makePlate(s,dpi);
         GdiFlush();
-        std::copy(plate_.begin(),plate_.end(),bits_);
+        if(pitch_==width_)std::copy(plate_.begin(),plate_.end(),bits_);
+        else for(int y=0;y<height_;++y){
+            auto* row=bits_+y*width_;
+            const auto* colors=plate_.data()+y*pitch_;
+            std::fill_n(row,width_,colors[pitch_-1]);
+            for(int x=0;x<pitch_-1;++x)row[x]=row[width_-1-x]=colors[x];
+        }
         blit(dst,area.left,area.top);
     }
-    void finish(const HudStyle& s){
-        GdiFlush();
+    HDC maskDC()const{return dc_;}
+    // Only isolated numeric cells can be repainted in place. At unusual
+    // scales a glyph may reach into the next row's shadow: use a full pass.
+    bool isolated(const RECT& r,bool checkAbove)const{
+        if(r.left<0||r.top<0||r.right>width_||r.bottom>height_||
+           r.left>=r.right||r.top>=r.bottom)return false;
+        const int shift=std::max(1,MulDiv(1,dpi_,96));
+        auto clear=[&](int end){
+            for(int y=std::max(0,end-shift);y<end;++y){
+                auto row=bits_+y*width_;
+                for(int x=r.left;x<r.right;++x)if(row[x]&0xffffffu)return false;
+            }
+            return true;
+        };
+        return (!checkAbove||clear(r.top))&&clear(r.bottom);
+    }
+    void compose(const HudStyle& s,RECT area){
         // Traverse bottom-up so the still-unconverted row above can supply
         // a one-pixel contrast shadow on transparent and very light scenes.
         const int shift=std::max(1,MulDiv(1,dpi_,96));
         const int shadow=36+s.transparency;
         const int shadowStride=width_*shift;
-        for(int y=height_-1;y>=0;--y){
+        const int edge=pitch_-1;
+        const bool compact=pitch_!=width_;
+        for(int y=area.bottom-1;y>=area.top;--y){
             auto* row=bits_+y*width_;
-            const DWORD* above=y>=shift?row-shadowStride:nullptr;
-            const auto* plate=plate_.data()+y*width_;
-            for(int x=0;x<width_;){
+            const DWORD* above=y>=area.top+shift?row-shadowStride:nullptr;
+            const auto* plate=plate_.data()+y*pitch_;
+            for(int x=area.left;x<area.right;){
                 // Skip blank spans even on rows pierced by column dividers.
                 // Both masks must be empty to preserve the text's lower edge.
-                if(x+4<=width_){
+                if(x+4<=area.right&&(!compact||(x>=edge&&x+4<=width_-edge))){
                     auto covered=[x](const DWORD* p){return p[x]|p[x+1]|p[x+2]|p[x+3];};
                     if(!covered(row)&&(!above||!covered(above))){
-                        std::memcpy(row+x,plate+x,4*sizeof(DWORD));
+                        if(compact)std::fill_n(row+x,4,plate[edge]);
+                        else std::memcpy(row+x,plate+x,4*sizeof(DWORD));
                         x+=4;
                         continue;
                     }
                 }
-                DWORD mask=row[x]&0xffffffu,base=plate[x];
+                DWORD mask=row[x]&0xffffffu,base=plate[compact?std::min({x,edge,width_-x-1}):x];
                 DWORD m=above?above[x]&0xffffffu:0;
                 if(m)base=over(base,RGB(0,0,0),scale(std::max({m&255,(m>>8)&255,m>>16}),shadow));
                 if(auto a=mask&255)base=over(base,s.label,scale(a,225));
@@ -248,6 +278,10 @@ public:
                 row[x++]=base;
             }
         }
+    }
+    void finish(const HudStyle& s){
+        GdiFlush();
+        compose(s,{0,0,width_,height_});
     }
     bool show(HWND h,POINT at)const{
         if(!dc_)return false;

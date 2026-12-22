@@ -61,12 +61,6 @@ class WindowGlass {
         dpi_=dpi;unit_=dpi/96.f;
         w_=w;h_=h;
         if(w_<=0||h_<=0||w_>4096||h_>4096)return false;
-        field_.reset(new(std::nothrow) Color[(cols+1)*(rows+1)]);
-        if(!field_)return false;
-        for(int x=0;x<=cols;++x){
-            Light light(float(x)/cols);
-            for(int y=0;y<=rows;++y)field_[y*(cols+1)+x]=light.at(float(y)/rows);
-        }
         BITMAPINFO info{};
         info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
         info.bmiHeader.biWidth=w_;info.bmiHeader.biHeight=-h_;
@@ -178,14 +172,23 @@ public:
     template<class Compose> bool paint(HDC dc,int dpi,int w,int h,int key,Compose compose,bool resizing=false){
         // Only the decorative background can use a smaller backing store.
         // Recompute it at normal resolution when the border drag ends.
-        int limit=resizing?720:4096;
+        int limit=resizing?720:1536;
         int longEdge=std::max(w,h);
         int scale=longEdge>limit?std::max(1,dpi*limit/longEdge):dpi;
         if(!allocate(scale,MulDiv(w,scale,dpi),MulDiv(h,scale,dpi)))return false;
         if(key_!=key||w!=outputW_||h!=outputH_){
+            // The light field is scratch space for composing the backing.
+            // Neither a sensor refresh nor a hover needs to retain it.
+            field_.reset(new(std::nothrow) Color[(cols+1)*(rows+1)]);
+            if(!field_)return false;
+            for(int x=0;x<=cols;++x){
+                Light light(float(x)/cols);
+                for(int y=0;y<=rows;++y)field_[y*(cols+1)+x]=light.at(float(y)/rows);
+            }
             GdiFlush();
             paper();
             compose(*this);
+            field_.reset();
             key_=key;outputW_=w;outputH_=h;
         }
         if(w!=w_||h!=h_)

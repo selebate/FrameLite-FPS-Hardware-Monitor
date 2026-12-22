@@ -41,6 +41,18 @@ static void schema(){
     record.EventHeader.ProcessId=pid;record.EventHeader.ThreadId=thread;record.EventHeader.TimeStamp.QuadPart=80000;
     record.UserData=payload;record.UserDataLength=12;
     pcl::Queue q;
+    for(auto mode:{MarkerMode::Off,MarkerMode::Native,MarkerMode::Game,MarkerMode::Pc}){
+        q.select(mode);
+        for(auto type:{0,4,5,8,11}){payload[0]=type;q.receive(&q,&record);}
+        int count=0;
+        q.drain([&](const Submission& event){
+            ++count;
+            if(mode==MarkerMode::Native)assert(event.kind==EventKind::Native);
+            if(mode==MarkerMode::Game)assert(event.kind==EventKind::Native||event.kind==EventKind::Simulation);
+        });
+        assert(count==(mode==MarkerMode::Off?0:mode==MarkerMode::Native?1:mode==MarkerMode::Game?2:4));
+        q.drain([](const Submission&){assert(false);});
+    }
     for(auto type:{0,4,5,8,11}){payload[0]=type;q.receive(&q,&record);}
     EventKind expected[]={EventKind::Simulation,EventKind::Native,EventKind::PresentEnd,EventKind::Ping};
     int n=0;

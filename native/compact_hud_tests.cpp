@@ -349,7 +349,7 @@ static void checkOpticalCenters(){
     auto& p=m.prefs;
     p.enabled=true;p.columns=3;
     p.frames={FpsNow,Fps1,Fps01,FrameMs};
-    p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,
+    p.order={GpuTemp,GpuLoad,GpuWatts,VramUsed,GpuFreq,GpuVolts,VramTemp,
              CpuVolts,CpuTemp,CpuFreq,CpuWatts,CpuLoad,RamUsed};
     p.style.transparency=100;p.style.value=RGB(255,0,0);p.style.label=RGB(0,255,0);
     CompactHud hud;
@@ -387,8 +387,8 @@ static void checkOpticalCenters(){
             int start=rows.begin[r];
             if(rows.groupBegin(start)==start){
                 y+=g.gap;
-                bool paired=rows.rowOf[rows.groupEnd(start)-1]-r==1;
-                check(g.pad,y,g.device,paired?2*g.rowStep:g.rowStep,true,false);
+                int count=rows.rowOf[rows.groupEnd(start)-1]-r+1;
+                check(g.pad,y,g.device,count*g.rowStep,true,false);
             }
             int span=p.hudWidth()-2*g.pad-g.device;
             for(int i=start;i<rows.begin[r+1];++i){
@@ -560,7 +560,53 @@ static void singleRowRendering(){
 }
 
 // Off-screen DIB only. No real window, game, driver, config file or elevation.
+static void incremental(){
+    auto previous=uiLanguage;
+    for(auto lang:{Language::Chinese,Language::English})for(int dpi:{61,96,127,144,166,192,222})
+    for(bool row:{false,true})for(int level=0;level<3;++level){
+        setLanguage(lang);
+        Model m;
+        auto& p=m.prefs;
+        p.enabled=true;p.singleRow=row;p.spacing=level;p.columns=2+level;
+        p.style.skin=Skin((dpi+level+int(row))%4);
+        p.style.transparency=level==0?0:level==1?51:100;
+        p.order={GpuLoad,GpuVolts,GpuTemp,GpuFreq,CpuLoad,CpuTemp,CpuVolts,CpuFreq,RamUsed,RamLoad};
+        p.frames={FpsNow,Fps1,Fps01,NativeMs,DisplayFps,ReflexGame};
+        m.pid=56;m.r.count=1;m.r.stale=false;
+        m.r.game={100,118,92,56,8.5};m.r.details={15.43,7.72,11.38,27};
+        for(auto id:p.order)m.samples.data[id]={49.1,Origin::Windows};
+        CompactHud cache;
+        auto compare=[&]{
+            CompactHud fresh;
+            require(cache.render(m,p,dpi)&&fresh.render(m,p,dpi),"draw cache and independent reference");
+            const auto& a=cache.layer();const auto& b=fresh.layer();
+            require(a.width()==b.width()&&a.height()==b.height(),"cached surface dimensions");
+            if(!std::equal(a.pixels(),a.pixels()+a.width()*a.height(),b.pixels())){
+                std::fprintf(stderr,"DPI=%d row=%d spacing=%d lang=%d\n",dpi,int(row),level,int(lang));
+                require(false,"partial paint is pixel-identical to a new surface");
+            }
+            auto rev=cache.revision();
+            require(cache.render(m,p,dpi)&&cache.revision()==rev,"duplicate snapshot needs no rasterization");
+        };
+        compare();
+        m.r.game.fps=9;m.r.details.nativeMs=123.06;
+        m.samples.data[CpuFreq]={5430,Origin::WindowsEstimate};compare();
+        m.r.game.fps=1188;m.r.details.nativeMs=.99;
+        for(auto id:p.order)m.samples.data[id]={.987,Origin::NVML};
+        compare();
+        m.samples.data[CpuTemp]={};m.r.details.gameMs=0;compare();
+        m.r.stale=true;m.samples.data[GpuTemp]={};compare();
+        m.r.stale=false;m.r.details.gameMs=9.99;m.samples.data[CpuTemp]={22.4,Origin::Pawn};compare();
+        std::swap(p.order[0],p.order[2]);std::swap(p.frames[1],p.frames[4]);compare();
+        p.style.value=RGB(23,64,81);p.style.label=RGB(144,21,55);compare();
+        cache.releaseSurface();compare();
+    }
+    setLanguage(previous);
+    std::puts("HUD: repeated snapshots skipped and changed cells matched fresh pixels across 84 layouts.");
+}
+
 int main(){
+    incremental();
     checkSpacing();
     Model m;
     auto& p=m.prefs;

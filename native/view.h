@@ -264,6 +264,7 @@ struct Model {
 
 class View : private WindowPalette {
     CompactHud hud_;
+    uint64_t uploaded_=0;
     WindowGlass glassSurface_;
     bool glass_=false,resizing_=false;
     // All skins share editor geometry.
@@ -289,19 +290,22 @@ class View : private WindowPalette {
         SelectObject(dc_,GetStockObject(DC_PEN));SetDCPenColor(dc_,border==CLR_INVALID?fill:border);
         RoundRect(dc_,a.left,a.top,a.right,a.bottom,s(2*r),s(2*r));
     }
-    void text(const Text& value,int x,int y,int w,int h,int size=13,COLORREF color=CLR_INVALID,
-              int font=0,UINT align=DT_LEFT){
-        RECT area=bounds({x,y,w,h});if(!RectVisible(dc_,&area)||value.empty())return;
+    HFONT fontHandle(int font,int size){
         font=std::clamp(font,0,int(_countof(fonts_))-1);
         size=std::clamp(size,1,int(_countof(fonts_[0]))-1);
         auto& handle=fonts_[font][size];
         if(!handle)handle=CreateFontW(-s(size),0,0,0,font==2?FW_SEMIBOLD:font==1?FW_BOLD:FW_NORMAL,
             FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
             DEFAULT_PITCH,font==3?L"Segoe MDL2 Assets":font==2||english()?L"Segoe UI":L"Microsoft YaHei UI");
-        SelectObject(dc_,handle);
+        return handle;
+    }
+    void text(std::wstring_view value,int x,int y,int w,int h,int size=13,COLORREF color=CLR_INVALID,
+              int font=0,UINT align=DT_LEFT){
+        RECT area=bounds({x,y,w,h});if(!RectVisible(dc_,&area)||value.empty())return;
+        SelectObject(dc_,fontHandle(font,size));
         if(glass_&&color==muted)color=RGB(46,71,101);
         SetTextColor(dc_,color==CLR_INVALID?ink:color);
-        DrawTextW(dc_,value.c_str(),int(value.size()),&area,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+        DrawTextW(dc_,value.data(),int(value.size()),&area,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
     }
     void stroke(int x,int y,int x2,int y2,COLORREF color){
         SelectObject(dc_,GetStockObject(DC_PEN));SetDCPenColor(dc_,color);
@@ -316,7 +320,27 @@ class View : private WindowPalette {
         SelectObject(dc_,old);
         DeleteObject(pen);
     }
+    void dashed(int x,int y,int x2,int y2,COLORREF color,int length=4){
+        // One path per guide, also when only a narrow tooltip is dirty.
+        LOGBRUSH brush{BS_SOLID,color,0};
+        DWORD lengths[]={DWORD(std::max(1,s(length))),DWORD(std::max(1,s(4)))};
+        auto pen=ExtCreatePen(PS_GEOMETRIC|PS_USERSTYLE|PS_ENDCAP_FLAT,1,&brush,2,lengths);
+        if(!pen){stroke(x,y,x2,y2,color);return;}
+        auto old=SelectObject(dc_,pen);
+        MoveToEx(dc_,s(x),s(y),nullptr);LineTo(dc_,s(x2),s(y2));
+        SelectObject(dc_,old);DeleteObject(pen);
+    }
     void waitingGlyph(int cx,int cy){
+        for(int sign:{-1,1}){
+            for(int n=0;n<5;++n){
+                int x=cx+sign*(34+16*n);
+                stroke(x,cy,x+sign*16,cy,mix(chartLeft,mint,32-6*n));
+            }
+            for(int n:{39,69}){
+                int size=n==39?4:3;
+                roundBox(cx+n*sign-size/2,cy-size/2,size,size,2,mix(chartLeft,mint,n==39?73:36));
+            }
+        }
         for(int r:{26,20,15}){
             auto color=r==26?RGB(20,51,65):r==20?RGB(20,68,79):RGB(20,85,90);
             roundBox(cx-r,cy-r,2*r,2*r,r,custom?mix(chartLeft,mint,42-r):color);
@@ -393,9 +417,15 @@ class View : private WindowPalette {
         bool shortNav=width<804;
         if(!visible({0,0,width,60}))return;
         if(!glass_){rect(0,0,width+2,60,bg);rect(0,59,width+2,1,line);}
-        for(int i=0;i<3;++i){
-            int x=24+8*i,hh=i==1?23:i==0?16:13;
-            for(int j=0;j<hh;++j)rect(x+j*2/5,40-j,6,1,i==2?mix(accent,actionEnd,80):accent);
+        if(visible({23,14,35,30})){
+            SelectObject(dc_,GetStockObject(NULL_PEN));
+            SelectObject(dc_,GetStockObject(DC_BRUSH));
+            for(int i=0;i<3;++i){
+                int x=24+8*i,h=i==1?24:i==0?16:13,dx=(h*2+2)/5;
+                POINT points[]={{s(x),s(41)},{s(x+dx),s(41-h)},{s(x+dx+6),s(41-h)},{s(x+6),s(41)}};
+                SetDCBrushColor(dc_,i==2?mix(accent,actionEnd,80):accent);
+                Polygon(dc_,points,4);
+            }
         }
         if(!shortNav){
             text(L"FrameLite",59,6,100,29,20,ink,2);
@@ -418,7 +448,7 @@ class View : private WindowPalette {
                 text(icon[i],start,0,20,60,16,c,3);
                 text(title[i],start+24,0,b.w-24,60,14,c,active?1:0);
             }
-            if(active)roundBox(b.x+b.w/2-14,55,28,3,1,accent);
+            if(active)roundBox(b.x+b.w/2-11,56,22,2,1,accent);
         }
         const auto badge=m.limited?warningBg:pale;
         const auto fg=m.limited?warning:accent;
@@ -496,51 +526,61 @@ class View : private WindowPalette {
             bool multiRow=b.h<90,hot=m.hover==MetricStart+i;
             if(!visible(b))continue;
             auto tone=id==FpsNow?mint:id==Fps1?blue:id==Fps01?amber:CompactHud::color(id);
-            auto tile=mix(tileBase,tone,hot?15:5);
+            auto tile=mix(tileBase,tone,hot?14:4);
             int top=b.y+(multiRow?2:0),ht=b.h-(multiRow?4:0);
-            if(!glass_)roundBox(b.x+4,top,b.w-8,ht,10,tile,mix(tile,tone,hot?55:12));
+            if(!glass_)roundBox(b.x+4,top,b.w-8,ht,multiRow?9:13,tile,mix(tile,tone,hot?55:14));
             else if(hot){
                 auto border=bounds({b.x+5,top+1,b.w-10,ht-2});
                 SelectObject(dc_,GetStockObject(NULL_BRUSH));
                 SelectObject(dc_,GetStockObject(DC_PEN));SetDCPenColor(dc_,tone);
                 RoundRect(dc_,border.left,border.top,border.right,border.bottom,s(28),s(28));
             }
-            int x=b.x+19,w=b.w-37;
-            auto v=metric(m.r,id,m.pid!=0);
-            Text name=CompactHud::label(id);
-            if(b.h<50){
-                int space=b.w-24;
-                int number=std::min(space/2,std::max(37,int(v.size())*10));
-                int suffix=milliseconds(id)&&v!=L"—"?19:0;
-                if(space-number-suffix<46)number=space-46-suffix;
-                int digits=std::clamp(number*17/std::max(30,int(v.size())*10),11,18);
-                text(name,b.x+12,b.y,space-number-suffix-2,b.h,b.w<170?10:12,soft,1);
-                text(v,b.x+12+space-number-suffix,b.y,number,b.h,digits,tone,2,DT_RIGHT);
-                if(suffix)text(L"ms",b.x+b.w-30,b.y,20,b.h,10,soft,0,DT_RIGHT);
-                continue;
-            }
-            if(milliseconds(id))name+=L" (ms)";
-            if(multiRow&&b.w<250){
-                text(name,b.x+13,b.y+2,b.w-26,21,12,soft,1);
-                text(v,b.x+13,b.y+19,b.w-26,b.h-21,21,tone,2);
-                continue;
-            }
+            const auto value=metric(m.r,id,m.pid!=0);
+            const bool missing=value==L"—",ms=milliseconds(id);
+            const auto numberColor=missing?mix(soft,tone,18):tone;
+            const bool tight=b.w<175;
+            const auto name=CompactHud::label(id);
             if(multiRow){
-                text(name,x,b.y,109,b.h,13,soft,1);
-                text(v,x+106,b.y,w-106,b.h,v.size()>6?20:26,tone,2,DT_RIGHT);
+                // One visual column for values, another for the smaller unit.
+                // At small widths the label stacks above the value.
+                const int pad=tight?12:17,x=b.x+pad,span=b.w-2*pad;
+                const bool stack=tight&&b.h>=49;
+                const int unit=ms&&!missing?(tight?18:22):0;
+                const int digits=int(value.size());
+                const int number=stack?span-unit:std::min(span-unit-(tight?46:65),
+                    std::max(tight?35:54,digits*(tight?9:12)));
+                int size=std::min(b.h<50?18:stack?19:23,std::max(10,number*17/std::max(28,digits*10)));
+                const int y=stack?b.y+b.h/2-4:b.y;
+                const int height=stack?b.h/2:b.h;
+                const int numX=stack?x:x+span-number-unit;
+                const auto shortTitle=tight&&!stack&&english()?
+                    (id==ReflexGame?L"Game":id==ReflexPc?L"PC":name):name;
+                text(shortTitle,x,b.y+(stack?3:0),stack?span:numX-x-3,stack?b.h/2-4:b.h,
+                     tight&&!stack?10:tight?11:12,soft,1);
+                text(value,numX,y,number,height,size,numberColor,2,DT_RIGHT);
+                if(unit)text(L"ms",x+span-unit,y+1,unit,height,11,soft,0,DT_RIGHT);
                 continue;
             }
-            int mid=b.y+(b.h-102)/2;
-            if(b.w<185){
-                text(name,b.x+10,mid+7,b.w-20,22,12,soft,1,DT_CENTER);
-                text(v,b.x+8,mid+27,b.w-16,63,std::min(42,(b.w-16)*17/std::max(30,int(v.size())*10)),tone,2,DT_CENTER);
-                continue;
+            const int mid=b.y+(b.h-102)/2;
+            const int x=b.x+(tight?15:21),w=b.w-2*(x-b.x);
+            const int numSize=missing?28:std::min(46,std::max(16,(w-(ms?25:0))*17/std::max(30,int(value.size())*10)));
+            roundBox(x,mid+16,3,13,1,tone);
+            text(name,x+10,mid+10,w-10-(hot?19:0),24,tight?12:13,mix(soft,onDark,64),1);
+            if(hot)text(L"\uE70F",x+w-16,mid+9,18,24,12,soft,3,DT_CENTER);
+            if(missing){
+                roundBox(x,mid+63,28,3,1,mix(tile,numberColor,61));
+            }else{
+                text(value,x-1,mid+32,w-(ms?23:0),56,numSize,numberColor,2);
+                if(ms){
+                    // A strip may expose only the unit, so select its number
+                    // font explicitly before measuring the shared baseline.
+                    SelectObject(dc_,fontHandle(2,numSize));
+                    SIZE extent{};
+                    GetTextExtentPoint32W(dc_,value.data(),int(value.size()),&extent);
+                    int offset=std::min(w-20,logical(extent.cx)+5);
+                    text(L"ms",x+offset,mid+32+(numSize-13)/3,23,56,13,soft,2);
+                }
             }
-            roundBox(x+1,mid+15,6,6,3,tone);
-            text(name,x+14,mid+7,w-14,22,14,custom?mix(soft,onDark,56):RGB(224,238,249),1);
-            const int font=v.size()>7?30:v.size()>5?36:48;
-            text(v,x,mid+27,w,63,font,tone,2);
-            if(hot)text(L"\uE70F",b.x+b.w-37,mid+5,26,27,13,soft,3,DT_CENTER);
         }
     }
 
@@ -586,7 +626,7 @@ class View : private WindowPalette {
         auto tick=[&](double ms,bool reference=false){
             int y=height(ms);
             if(ms==0)rect(49,y,span+1,1,gridLine);
-            else for(int x=49;x<end;x+=7)rect(x,y,reference?4:3,1,reference?mix(gridLine,blue,24):gridLine);
+            else dashed(49,y,end,y,reference?mix(gridLine,blue,32):gridLine,reference?4:3);
             Text label=ms>=1000?fmt(L"%g s",ms/1000):fmt(reference?L"%.1f ms":L"%.0f ms",ms);
             text(label,end,y-11,56,22,11,reference?blue:soft,0,DT_RIGHT);
         };
@@ -630,15 +670,30 @@ class View : private WindowPalette {
             roundBox(x-3,y-3,6,6,3,amber);
         }
         if(m.chart>=0){
-            for(int iy=area.y+4;iy<baseline-1;iy+=6)rect(x,iy,1,3,soft);
+            dashed(x,area.y+4,x,baseline-1,soft,3);
             int tx=x>end-180?x-173:x+9;
             roundBox(tx,area.y+5,166,27,7,dark);
             roundBox(tx,area.y+3,166,27,7,bg);
             Text label=p[pick]?fmt(tr(L"%.1f 秒前    %.2f ms",L"%.1f s ago    %.2f ms"),(119-pick)/10.,p[pick]):tr(L"该时段无帧间隔",L"No frames in this interval");
             text(label,tx,area.y+3,166,27,12,ink,1,DT_CENTER);
         }else if(p[high]){
-            text(fmt(L"%.2f ms",p[high]),x>end-105?x-97:x+10,y-18,90,21,12,amber,2,x>end-105?DT_RIGHT:DT_LEFT);
+            auto value=fmt(L"%.2f ms",p[high]);
+            int width=std::max(66,16+int(value.size())*7);
+            int tx=x>end-width-10?x-width-10:x+10;
+            int ty=std::clamp(y-25,area.y,baseline-23);
+            roundBox(tx,ty,width,22,7,mix(chartRight,amber,12),mix(chartRight,amber,31));
+            text(value,tx,ty,width,22,12,amber,2,DT_CENTER);
         }
+    }
+    void loadBar(Box b,int left,SensorId id,const SensorValue& v){
+        if(!v.valid()||!std::isfinite(v.value)||b.h<36||
+           (id!=CpuLoad&&id!=GpuLoad&&id!=RamLoad&&id!=FanSpeed))return;
+        const int width=b.x+b.w-16-left,y=b.y+b.h/2+12;
+        if(width<32)return;
+        const auto color=id==CpuLoad?(custom?accent:RGB(73,123,198)):accent;
+        rect(left,y,width,2,mix(bg,color,12));
+        int used=int(std::lround(std::clamp(v.value,0.,100.)*width/100.));
+        if(used)rect(left,y,used,2,mix(bg,color,80));
     }
     void hardware(const Model& m){
         auto hw=m.page.hardware(),devices=m.page.devices(),head=m.box(Sensors);
@@ -655,7 +710,12 @@ class View : private WindowPalette {
         }
         int room=(m.box(m.hwPages()>1?PrevHw:EditItems).x-head.x)-148;
         if(side&&m.hwPages()<2)room=hw.w-140;
-        if(room>=138)text(caption,head.x+140,head.y,room,38,12,muted);
+        if(room<212){
+            auto ms=m.hardwarePeriod();
+            caption=fmt(tr(L"%zu 项",L"%zu selected"),m.output().order.size());
+            if(m.prefs.hasHardware())caption+=ms%1000?fmt(L"  ·  %u ms",ms):fmt(L"  ·  %u s",ms/1000);
+        }
+        if(room>=116)text(caption,head.x+140,head.y,room,38,12,muted);
         if(m.hwPages()>1){
             control(m.box(PrevHw),tr(L"‹  上页",L"‹  Prev"),m.hover==PrevHw);
             control(m.box(NextHw),fmt(L"%d/%d   ›",m.sensorPage+1,m.hwPages()),m.hover==NextHw);
@@ -669,10 +729,19 @@ class View : private WindowPalette {
         sheet(devices,12);
         int mid=devices.y+devices.h/2;
         if(!m.prefs.hasHardware()){
-            text(tr(L"硬件监控已关闭",L"Hardware monitoring is off"),devices.x+12,mid-40,devices.w-24,36,17,muted,1,DT_CENTER);
-            text(side?tr(L"开启后将显示已选传感器的读数。",L"Turn on Hardware to show your selected sensors."):
-                 tr(L"可以只看帧率。开启硬件监控后，会按已选项目读取传感器。",L"Turn on Hardware to see the sensors you selected alongside frame rates."),
-                 devices.x+12,mid,devices.w-24,32,13,muted,0,DT_CENTER);return;
+            const int center=devices.x+devices.w/2;
+            for(int i=-1;i<=1;++i){
+                const int x=center+48*i;
+                roundBox(x-19,mid-55,38,36,11,i?panel:pale);
+                text(i<0?L"\uE950":i?L"\uE964":L"\uE7F4",x-19,mid-55,38,36,18,i?muted:accent,3,DT_CENTER);
+            }
+            const bool empty=m.prefs.order.empty();
+            text(empty?tr(L"还没有选择硬件指标",L"No hardware metrics selected"):
+                       tr(L"硬件监控已关闭",L"Hardware monitoring is off"),
+                 devices.x+10,mid-12,devices.w-20,32,16,ink,1,DT_CENTER);
+            text(empty?tr(L"点击「编辑已选项」添加 CPU、GPU 或内存读数。",L"Use Edit metrics to add CPU, GPU or RAM readings."):
+                 tr(L"打开上方开关即可查看已选读数，关闭时保留设置。",L"Switch on Hardware above to see your saved metrics."),
+                 devices.x+10,mid+20,devices.w-20,28,13,muted,0,DT_CENTER);return;
         }
         if(!m.output().hasHardware()){
             text(tr(L"暂时没有可用的硬件读数",L"No sensor readings yet"),devices.x+12,mid-40,devices.w-24,36,17,muted,1,DT_CENTER);
@@ -721,6 +790,7 @@ class View : private WindowPalette {
                     auto value=v.display(id);
                     text(value,b.x+10+split,b.y,span-split,b.h,value.size()>10?13:15,
                          v.valid()?(hot?accent:ink):muted,2,DT_RIGHT);
+                    loadBar(b,b.x+10+split,id,v);
                     if(j%2)rect(b.x,b.y+(b.h-16)/2,1,16,line);
                     continue;
                 }
@@ -739,6 +809,7 @@ class View : private WindowPalette {
                 auto value=v.display(id);
                 int size=value.size()>10?12:value.size()>7?14:15;
                 text(value,b.x+offset,b.y,b.w-offset-10,b.h,size,v.valid()?(hot?accent:ink):muted,2);
+                loadBar(b,b.x+offset,id,v);
                 if(hot&&value.size()<9)text(L"\uE70F",b.x+b.w-22,b.y,18,b.h,11,accent,3,DT_CENTER);
                 if(j&&b.h>28)rect(b.x,b.y+(b.h-16)/2,1,16,line);
             }
@@ -829,11 +900,18 @@ class View : private WindowPalette {
 public:
     void resizing(bool value){resizing_=value;}
     ~View(){clearFonts();}
-    bool presentHud(HWND h,Model& m,POINT position){
-        return hud_.render(m,m.hudOutput(),dpi_)&&hud_.layer().show(h,position);
+    bool presentHud(HWND h,Model& m,POINT position,bool force=true){
+        if(!hud_.render(m,m.hudOutput(),dpi_))return false;
+        if(!force&&uploaded_==hud_.revision())return true;
+        if(!hud_.layer().show(h,position))return false;
+        uploaded_=hud_.revision();return true;
     }
     void dropHud(){hud_.releaseSurface();}
     void dropGlass(){glassSurface_.clear();}
+    void minimize(){
+        dropGlass();dropHud();landscape_.clear();skinArt_.reset();
+        clearFonts();
+    }
     void dpi(int value){if(dpi_!=value){clearFonts();landscape_.clear();dpi_=value;}}
     int s(int n)const{return MulDiv(n,dpi_,96);}
     int logical(int px)const{return MulDiv(px,96,dpi_);}
@@ -846,7 +924,16 @@ public:
         dc_=dc;
         int saved=SaveDC(dc_);SetBkMode(dc_,TRANSPARENT);
         glass_=drawGlass(m);
-        if(!glass_)rect(0,60,m.page.w+2,m.page.h-58,canvas);
+        if(!glass_&&m.tab()==Home){
+            // The opaque chart replaces the background except for its rounded
+            // corners. Leave the large center to the chart's own paint.
+            const auto d=m.page.dashboard();
+            const int top=d.y+17,bottom=d.y+d.h-17; // 16 px radius plus rounding
+            rect(0,60,m.page.w+2,top-60,canvas);
+            rect(0,top,d.x,bottom-top,canvas);
+            rect(d.x+d.w,top,m.page.w+2-d.x-d.w,bottom-top,canvas);
+            rect(0,bottom,m.page.w+2,m.page.h+2-bottom,canvas);
+        }else if(!glass_)rect(0,60,m.page.w+2,m.page.h-58,canvas);
         else{
             // Fractional scaling can leave one physical pixel at either edge.
             rect(m.page.w,0,2,m.page.h+2,canvas);

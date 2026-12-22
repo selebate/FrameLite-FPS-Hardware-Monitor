@@ -15,12 +15,18 @@ class CompactHud {
         int width=0,trim=0,caption=0,gap=0,unit=0,space=0;
         bool strip=false;
         FixedText titleText,unitText;
+        RECT numberBox{};
+        Text last;
+        size_t suffix=0;
     };
     CellLayout cells_[FrameCount+SensorCount]{};
     int dpi_=0;
     bool englishLabels_=false;
     HudLayer surface_;
-    std::optional<SensorPrefs> stripSample_;
+    std::optional<SensorPrefs> cached_;
+    SensorValue sensors_[SensorCount]{};
+    bool sample_=false,partial_=false;
+    uint64_t revision_=0;
     static constexpr COLORREF digit=RGB(245,249,252);
     void release(){
         for(auto& face:fonts_)for(auto& f:face)if(f){DeleteObject(f);f=nullptr;}
@@ -112,6 +118,8 @@ class CompactHud {
               int width,int height,int inset,bool strip=false){
         int left=px(x+inset),top=px(y),right=px(x+width-inset),h=px(y+height)-top;
         const bool valid=number!=L"—",frame=slot<FrameCount;
+        auto& field=cells_[slot];
+        field.last=number;
         std::wstring_view unit;
         if(frame){
             if(milliseconds(slot))unit=L"ms";
@@ -122,7 +130,7 @@ class CompactHud {
             else if(auto pos=format.rfind(L' ');pos!=format.npos)unit=format.substr(pos+1);
             if(valid&&number.size()>=unit.size())number.remove_suffix(unit.size());
         }
-        auto& field=cells_[slot];
+        field.suffix=field.last.size()-number.size();
         if(field.width!=right-left||field.strip!=strip){
             field.strip=strip;
             field.width=right-left;
@@ -153,8 +161,49 @@ class CompactHud {
         draw(dc,title,Label,11,HudLayer::labelMask,left,top,field.caption,h,&field.titleText);
         if(valid&&!unit.empty())draw(dc,unit,Label,10,HudLayer::mutedMask,right-field.unit,top,field.unit,h,&field.unitText);
         int numLeft=left+field.caption+field.gap;
+        field.numberBox={numLeft,top,right-field.unit-field.space,top+h};
         draw(dc,number,Number,13,valid?HudLayer::valueMask:HudLayer::mutedMask,
              numLeft,top,right-field.unit-field.space-numLeft,h);
+    }
+    // Reuse the composited captions, units and separators. Touch just the
+    // numerical glyphs that changed after rounding to the displayed precision.
+    bool refreshDigits(const Model& m,const SensorPrefs& p){
+        int pending[FrameCount+SensorCount],n=0;
+        auto change=[&](int key,Text next){
+            auto& f=cells_[key];
+            if(f.last==next)return true;
+            if(!partial_||next==L"—"||f.last==L"—"||next.size()<f.suffix)return false;
+            f.last=std::move(next);pending[n++]=key;return true;
+        };
+        for(auto id:p.frames)if(!change(id,metric(m.r,id,m.pid!=0)))return false;
+        if(p.hasHardware())for(auto id:p.order){
+            auto& old=sensors_[id];
+            const auto& v=m.samples.data[id];
+            if(old.source==v.source&&old.value==v.value)continue;
+            old=v;
+            if(!change(FrameCount+int(id),value(v,id)))return false;
+        }
+        if(!n)return true;
+        HDC dc=surface_.maskDC();
+        int saved=SaveDC(dc);
+        if(!saved)return false;
+        for(int i=0;i<n;++i){
+            auto& f=cells_[pending[i]];
+            RECT r=f.numberBox;
+            PatBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,BLACKNESS);
+            std::wstring_view number=f.last;
+            number.remove_suffix(f.suffix);
+            draw(dc,number,Number,13,HudLayer::valueMask,r.left,r.top,r.right-r.left,r.bottom-r.top);
+        }
+        RestoreDC(dc,saved);
+        GdiFlush();
+        for(int i=0;i<n;++i){
+            RECT r=cells_[pending[i]].numberBox;
+            if(!surface_.isolated(r,false))return false;
+            surface_.compose(p.style,r);
+        }
+        ++revision_;
+        return true;
     }
 public:
     CompactHud()=default;
@@ -204,21 +253,20 @@ public:
         return palette[f];
     }
     const HudLayer& layer()const{return surface_;}
-    void releaseSurface(){stripSample_.reset();surface_.release();}
+    uint64_t revision()const{return revision_;}
+    void releaseSurface(){cached_.reset();surface_.release();}
     void plate(HDC dc,RECT area,const HudStyle& style,int dpi){
-        stripSample_.reset();surface_.previewPlate(dc,area,style,dpi);
+        cached_.reset();surface_.previewPlate(dc,area,style,dpi);
     }
     bool render(const Model& m,const SensorPrefs& p,int dpi,bool example=false){
         if(!p.hasOverlay())return false;
-        if(example&&p.singleRow&&stripSample_&&dpi==dpi_&&englishLabels_==english()){
-            const auto& old=*stripSample_;
+        if(cached_&&example==sample_&&dpi==dpi_&&englishLabels_==english()){
+            const auto& old=*cached_;
             if(old.order==p.order&&old.frames==p.frames&&old.enabled==p.enabled&&old.spacing==p.spacing&&
-               old.style.value==p.style.value&&old.style.label==p.style.label&&
-               old.style.background==p.style.background&&old.style.transparency==p.style.transparency&&
-               old.style.skin==p.style.skin)
-                return true;
+               old.columns==p.columns&&old.singleRow==p.singleRow&&old.style==p.style&&
+               (example||refreshDigits(m,p)))return true;
         }
-        stripSample_.reset();
+        cached_.reset();
         if(dpi_!=dpi||englishLabels_!=english()){release();dpi_=dpi;englishLabels_=english();}
         const auto& g=p.geometry();
         const int w=p.hudWidth(),pad=g.pad,inner=w-2*pad;
@@ -290,9 +338,10 @@ public:
                     y+=g.gap;
                 }
                 if(first){
-                    // Vertically centre the device name for a two-row block.
+                    // Align each heading with the center of its device block,
+                    // including groups that wrap into three or more rows.
                     int groupRows=layout.rowOf[layout.groupEnd(start)-1]-row+1;
-                    int band=groupRows==2?2*g.rowStep:g.rowStep;
+                    int band=groupRows*g.rowStep;
                     draw(dc,deviceLabel(head),Number,11,HudLayer::labelMask,px(pad+4),px(y),
                          px(g.device-8),px(y+band)-px(y),&deviceText_[deviceOf(head)]);
                 }
@@ -306,8 +355,15 @@ public:
             }
         }
         RestoreDC(dc,saved);
-        surface_.finish(p.style);
-        if(example&&p.singleRow)stripSample_=p;
+        GdiFlush();
+        partial_=!example;
+        for(auto id:p.frames)partial_=partial_&&surface_.isolated(cells_[id].numberBox,true);
+        if(p.hasHardware())for(auto id:p.order){
+            sensors_[id]=m.samples.data[id];
+            partial_=partial_&&surface_.isolated(cells_[FrameCount+int(id)].numberBox,true);
+        }
+        surface_.compose(p.style,{0,0,surface_.width(),surface_.height()});
+        sample_=example;cached_=p;++revision_;
         return true;
     }
     void paint(HDC dc,const Model& m,int dpi){

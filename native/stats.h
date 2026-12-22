@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <vector>
 #include "frame_options.h"
 
@@ -66,6 +65,35 @@ class Stats {
         return static_cast<int>((second * n + sum / 2) / sum);
     }
 
+    // Keep an unsorted min-heap of the longest intervals. The second pass
+    // may reuse the start of this buffer: no input beyond i is overwritten.
+    static uint64_t tailSum(const uint32_t* data,size_t n,uint32_t* heap,size_t k){
+        if(k==1)return *std::max_element(data,data+n);
+        uint64_t sum=0;
+        for(size_t i=0;i<k;++i){
+            const uint32_t v=data[i];sum+=v;
+            size_t pos=i;
+            while(pos&&v<heap[(pos-1)/2]){
+                heap[pos]=heap[(pos-1)/2];pos=(pos-1)/2;
+            }
+            heap[pos]=v;
+        }
+        for(size_t i=k;i<n;++i){
+            const uint32_t v=data[i];
+            if(v<=heap[0])continue;
+            sum+=v-heap[0];
+            size_t pos=0;
+            while(pos<k/2){
+                size_t child=2*pos+1;
+                if(child+1<k&&heap[child+1]<heap[child])++child;
+                if(heap[child]>=v)break;
+                heap[pos]=heap[child];pos=child;
+            }
+            heap[pos]=v;
+        }
+        return sum;
+    }
+
     GameReading gameReading(FrameRange range,unsigned lowSeconds, uint64_t idle=0){
         const size_t n=range.end-range.first;
         GameReading out;
@@ -97,13 +125,8 @@ class Stats {
             out.tenth=rate(a,1);
         }else{
             slow_.resize(k1);
-            std::partial_sort_copy(data_.cbegin()+range.first,data_.cbegin()+range.end,
-                                   slow_.begin(),slow_.end(),std::greater<uint32_t>{});
-            uint64_t sum=0;
-            for(size_t i=0;i<k01;++i)sum+=slow_[i];
-            out.tenth=rate(sum,k01);
-            for(size_t i=k01;i<k1;++i)sum+=slow_[i];
-            out.one=rate(sum,k1);
+            out.one=rate(tailSum(data_.data()+range.first,count,slow_.data(),k1),k1);
+            out.tenth=rate(tailSum(slow_.data(),k1,slow_.data(),k01),k01);
         }
         return out;
     }

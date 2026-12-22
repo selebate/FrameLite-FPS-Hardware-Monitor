@@ -93,6 +93,35 @@ void tailSizes() {
     }
 }
 
+void tailOrder(){
+    // Guard the in-place second selection against ties, ordered inputs and
+    // odd/even heap lengths around each divisor and powers of two.
+    std::mt19937 rng(1222);
+    for(unsigned n:{299u,300u,400u,501u,999u,1000u,1999u,2000u,3001u,
+                    4095u,7999u,8000u,8192u,15999u,16000u,32768u}){
+        Values input(n);
+        for(auto& v:input)v=250+rng()%2201;
+        for(int pattern=0;pattern<5;++pattern){
+            if(pattern==1)std::sort(input.begin(),input.end());
+            if(pattern==2)std::reverse(input.begin(),input.end());
+            if(pattern==3)for(auto& v:input)v=400+(rng()%7)*160;
+            if(pattern==4)std::fill(input.begin(),input.end(),1280);
+            Stats s;
+            for(auto v:input)s.add(v);
+            Values sorted=input;
+            std::sort(sorted.rbegin(),sorted.rend());
+            auto tail=[&](size_t divisor){
+                auto k=(std::max)(size_t{1},sorted.size()/divisor);
+                auto sum=std::accumulate(sorted.begin(),sorted.begin()+k,uint64_t{});
+                return int(std::round(1e6*k/double(sum)));
+            };
+            const auto r=s.read(false,ReadOptions{false,false,true,60}).game;
+            check(r.one==tail(100)&&r.tenth==tail(1000),"both Low tails match sorted samples");
+            check(s.frames()==input,"tail selection does not reorder the export");
+        }
+    }
+}
+
 void selectableLows(){
     Stats s(120);
     Values source;
@@ -252,6 +281,7 @@ int main() {
     }
     selectableLows();
     tailSizes();
+    tailOrder();
     spike();
     replay();
     boundaries();
